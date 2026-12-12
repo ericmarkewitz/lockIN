@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { ScrollView } from 'react-native';
 import { createGestureController, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 
 import { addExercise, listCategoriesWithExercises } from '@/data/exercises';
@@ -236,6 +237,86 @@ describe('PlanEditor', () => {
     // Toggling scrolling under the large title makes iOS jump the page.
     expect(screen.getByTestId('plan-scroll').props.scrollEnabled).not.toBe(false);
     await act(() => drag.end({ translationY: 0 }));
+  });
+
+  it('scrolls the page while a row is held at the bottom, so it can go past the screen', async () => {
+    const db = await createTestDb();
+    const ids = await Promise.all(['Squat', 'Lunge', 'Leg Press'].map((n) => findByName(db, n)));
+    await setPlanDay(db, 1, { isRest: false, items: ids.map((exerciseId) => ({ exerciseId, targetSets: 3, targetReps: 5 })) });
+    const onSaved = jest.fn();
+    await renderWithDb(<PlanEditor onSaved={onSaved} />, db);
+    await screen.findByLabelText('Reorder Leg Press on Monday');
+    // Tall rows on a short page: the last one starts below the bottom of the screen.
+    for (const name of ['Squat', 'Lunge', 'Leg Press']) {
+      const row = screen.getByLabelText(`Reorder ${name} on Monday`).parent!.parent!;
+      await fireEvent(row, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 292 } } });
+    }
+    const page = screen.getByTestId('plan-scroll');
+    await fireEvent(page, 'layout', { persist: () => {}, nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 600 } } });
+    await fireEvent(page, 'contentSizeChange', 390, 4000);
+    const scrollTo = jest.spyOn((ScrollView as unknown as { prototype: { scrollTo: (o: { y: number }) => void } }).prototype, 'scrollTo').mockClear();
+
+    const drag = createGestureController('drag-Squat-1');
+    await act(() => {
+      drag.begin({ absoluteY: 200 });
+      drag.activate({ translationY: 0, absoluteY: 200 });
+      drag.update({ translationY: 390, absoluteY: 590 });
+    });
+    await act(() => new Promise((r) => setTimeout(r, 800)));
+    expect(scrollTo).toHaveBeenCalled();
+    await act(() => drag.end({ translationY: 390, absoluteY: 590 }));
+    await fireEvent.press(screen.getByText('Save plan'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const items = (await getPlan(db)).find((d) => d.weekday === 1)!.items;
+    expect(items.map((i) => i.exerciseName)).toEqual(['Lunge', 'Leg Press', 'Squat']);
+  });
+
+  it("stops scrolling once the row reaches the end of its day, since it can't move to another one", async () => {
+    const db = await createTestDb();
+    const ids = await Promise.all(['Squat', 'Lunge', 'Leg Press'].map((n) => findByName(db, n)));
+    await setPlanDay(db, 1, { isRest: false, items: ids.map((exerciseId) => ({ exerciseId, targetSets: 3, targetReps: 5 })) });
+    await renderWithDb(<PlanEditor onSaved={jest.fn()} />, db);
+    await screen.findByLabelText('Reorder Leg Press on Monday');
+    for (const name of ['Squat', 'Lunge', 'Leg Press']) {
+      const row = screen.getByLabelText(`Reorder ${name} on Monday`).parent!.parent!;
+      await fireEvent(row, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 292 } } });
+    }
+    const page = screen.getByTestId('plan-scroll');
+    await fireEvent(page, 'layout', { persist: () => {}, nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 600 } } });
+    await fireEvent(page, 'contentSizeChange', 390, 4000);
+    await fireEvent.scroll(page, { nativeEvent: { contentOffset: { x: 0, y: 500 } } });
+    const scrollTo = jest.spyOn((ScrollView as unknown as { prototype: { scrollTo: (o: { y: number }) => void } }).prototype, 'scrollTo').mockClear();
+    const ys = () => scrollTo.mock.calls.map(([o]) => o.y);
+
+    // Rows are 300 apart, so Squat can go 600 down: 390 by the finger, the last 210 by scrolling.
+    const down = createGestureController('drag-Squat-1');
+    await act(() => {
+      down.begin({ absoluteY: 200 });
+      down.activate({ translationY: 0, absoluteY: 200 });
+      down.update({ translationY: 390, absoluteY: 590 });
+    });
+    await act(() => new Promise((r) => setTimeout(r, 1500)));
+    expect(ys().at(-1)).toBeCloseTo(710);
+    expect(Math.max(...ys())).toBeLessThanOrEqual(710);
+    await act(() => down.end({ translationY: 390, absoluteY: 590 }));
+
+    expect((await screen.findAllByLabelText(/^Reorder .* on Monday$/)).map((v) => v.props.accessibilityLabel)).toEqual([
+      'Reorder Lunge on Monday', 'Reorder Leg Press on Monday', 'Reorder Squat on Monday',
+    ]);
+
+    // Back up from the bottom slot, it can't rise above the first one either: 490 by the finger, 110 by scrolling.
+    await fireEvent.scroll(page, { nativeEvent: { contentOffset: { x: 0, y: 710 } } });
+    scrollTo.mockClear();
+    const up = createGestureController('drag-Squat-1');
+    await act(() => {
+      up.begin({ absoluteY: 500 });
+      up.activate({ translationY: 0, absoluteY: 500 });
+      up.update({ translationY: -490, absoluteY: 10 });
+    });
+    await act(() => new Promise((r) => setTimeout(r, 1500)));
+    expect(ys().at(-1)).toBeCloseTo(600);
+    expect(Math.min(...ys())).toBeGreaterThanOrEqual(600);
+    await act(() => up.end({ translationY: -490, absoluteY: 10 }));
   });
 
   it('ignores moves past either end of the list', async () => {

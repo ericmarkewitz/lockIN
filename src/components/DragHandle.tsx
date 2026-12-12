@@ -16,7 +16,8 @@ type Props = {
    */
   blocks?: NativeGesture | null;
   onStart: () => void;
-  onMove: (dy: number) => void;
+  /** The drag's vertical distance, and where the finger is in the window. */
+  onMove: (dy: number, absoluteY: number) => void;
   /** Called with the final vertical distance when the finger lifts. */
   onEnd: (dy: number) => void;
   /** Called if the system cancels the drag; nothing should be committed. */
@@ -35,7 +36,7 @@ export function DragHandle({ label, testID, blocks, onStart, onMove, onEnd, onCa
     testID,
     block: blocks ?? undefined,
     onActivate: () => onStart(),
-    onUpdate: (e) => onMove(e.translationY),
+    onUpdate: (e) => onMove(e.translationY, e.absoluteY),
     onDeactivate: (e) => (e.canceled ? onCancel() : onEnd(e.translationY)),
   });
 

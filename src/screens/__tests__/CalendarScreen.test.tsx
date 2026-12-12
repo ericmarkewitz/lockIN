@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { createGestureController } from 'react-native-gesture-handler/jest-utils';
 
 import { markPlanComplete, setPlanDay } from '@/data/plan';
 import { addExerciseToWorkout, updateSet, ensureWorkout } from '@/data/workouts';
@@ -8,7 +9,7 @@ import { createTestDb } from '@/test/testDb';
 import { CalendarScreen } from '../CalendarScreen';
 
 import { useEffect } from 'react';
-import { StyleSheet } from 'react-native';
+import { ScrollView, StyleSheet } from 'react-native';
 
 const mockPush = jest.fn();
 function useMockFocusEffect(cb: () => void) {
@@ -226,6 +227,29 @@ describe('CalendarScreen', () => {
     await fireEvent.press(screen.getByLabelText('Day'));
     expect(await screen.findByText('Wednesday, Nov 4')).toBeTruthy();
     expect(scroll().props.scrollEnabled).toBe(true);
+  });
+
+  it("scrolls the day view while an exercise card is held at the bottom of the screen", async () => {
+    const d = await createTestDb();
+    const ids = await Promise.all(['Bench Press', 'Squat', 'Deadlift'].map((n) => findByName(d, n)));
+    await setPlanDay(d, 3, { isRest: false, items: ids.map((exerciseId) => ({ exerciseId, targetSets: 3, targetReps: 5 })) });
+    await markPlanComplete(d, '2026-10-01');
+    await renderWithDb(<CalendarScreen today={TODAY} />, d);
+    await fireEvent.press(screen.getByLabelText('Day'));
+    await screen.findByText('Deadlift');
+    const page = screen.getByTestId('calendar-scroll');
+    await fireEvent(page, 'layout', { persist: () => {}, nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 600 } } });
+    await fireEvent(page, 'contentSizeChange', 390, 2000);
+    const scrollTo = jest.spyOn((ScrollView as unknown as { prototype: { scrollTo: (o: { y: number }) => void } }).prototype, 'scrollTo').mockClear();
+    const drag = createGestureController('drag-Bench Press');
+    await act(() => {
+      drag.begin({ absoluteY: 300 });
+      drag.activate({ translationY: 0, absoluteY: 300 });
+      drag.update({ translationY: 290, absoluteY: 590 });
+    });
+    await act(() => new Promise((r) => setTimeout(r, 200)));
+    expect(scrollTo).toHaveBeenCalled();
+    await act(() => drag.end({ translationY: 290, absoluteY: 590 }));
   });
 
   it('shows what kind of workout each month day holds', async () => {

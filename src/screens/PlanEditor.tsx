@@ -26,6 +26,7 @@ import { useDb } from '@/db/DbContext';
 import { DAY_NAMES } from '@/lib/calendar';
 import { todayKey, weekdayOf } from '@/lib/dates';
 import { parseNumber } from '@/lib/numbers';
+import { useEdgeScroll } from '@/hooks/useEdgeScroll';
 import { clampDragOffset, dropIndex, moveItem } from '@/lib/reorder';
 import { MAX_REPS, MAX_SETS, wheelOptions } from '@/lib/wheel';
 import { tint, useTheme } from '@/theme';
@@ -89,6 +90,12 @@ export function PlanEditor({ onSaved, onCancel }: { onSaved: () => void; onCance
   // scroll view only reports a new gesture, so the scary prop name below is safe here.
   const [scrollGesture, setScrollGesture] = useState<NativeGesture | null>(null);
   const rowHeights = useRef(new Map<string, number>());
+  // Holding a row near the top or bottom scrolls the week for it instead.
+  const { scrollProps, edgeScroll } = useEdgeScroll();
+  /** How far the finger itself has moved; the page scrolling under it adds to that. */
+  const fingerDy = useRef(0);
+  /** The day being dragged in, as of the latest render. */
+  const dragDay = useRef<DayDraft | null>(null);
   const nextKey = useRef(0);
   const newKey = () => `row-${nextKey.current++}`;
 
@@ -128,25 +135,47 @@ export function PlanEditor({ onSaved, onCancel }: { onSaved: () => void; onCance
     dragRef.current = next;
     setDrag(next);
   };
-  const startDrag = (weekday: number, from: number, key: string) => {
-    dragY.setValue(0);
-    setDragState({ weekday, from, over: from, pitch: (rowHeights.current.get(key) ?? 0) + ROW_GAP });
-  };
-  const moveDrag = (d: DayDraft, dy: number) => {
+  /** The row's distance from its slot: the finger's, plus however far the page has scrolled. */
+  const dragDistance = () => fingerDy.current + edgeScroll.scrolled();
+  const followDrag = () => {
     const cur = dragRef.current;
-    if (!cur) return;
+    const d = dragDay.current;
+    if (!cur || !d) return;
+    const dy = dragDistance();
     // The row stays inside its own day; it can't be dropped on another one.
     dragY.setValue(clampDragOffset(cur.from, dy, cur.pitch, d.items.length));
     const over = dropIndex(cur.from, dy, cur.pitch, d.items.length);
     if (over !== cur.over) setDragState({ ...cur, over });
   };
+  const startDrag = (d: DayDraft, from: number, key: string) => {
+    fingerDy.current = 0;
+    dragDay.current = d;
+    dragY.setValue(0);
+    setDragState({ weekday: d.weekday, from, over: from, pitch: (rowHeights.current.get(key) ?? 0) + ROW_GAP });
+    // The page scrolls only as far as the row can still move within its day.
+    edgeScroll.begin(followDrag, () => {
+      const cur = dragRef.current;
+      const n = dragDay.current?.items.length ?? 0;
+      if (!cur || !n) return { min: 0, max: 0 };
+      return { min: -cur.from * cur.pitch - fingerDy.current, max: (n - 1 - cur.from) * cur.pitch - fingerDy.current };
+    });
+  };
+  const moveDrag = (d: DayDraft, dy: number, absoluteY: number) => {
+    fingerDy.current = dy;
+    dragDay.current = d;
+    edgeScroll.move(absoluteY);
+    followDrag();
+  };
   const endDrag = (d: DayDraft, dy: number) => {
     const cur = dragRef.current;
     if (!cur) return;
-    reorder(d.weekday, cur.from, dropIndex(cur.from, dy, cur.pitch, d.items.length));
+    fingerDy.current = dy;
+    reorder(d.weekday, cur.from, dropIndex(cur.from, dragDistance(), cur.pitch, d.items.length));
     cancelDrag();
   };
   const cancelDrag = () => {
+    edgeScroll.end();
+    dragDay.current = null;
     dragY.setValue(0);
     setDragState(null);
   };
@@ -280,7 +309,7 @@ export function PlanEditor({ onSaved, onCancel }: { onSaved: () => void; onCance
 
   return (
     <KeyboardAvoider>
-      <ScrollView testID="plan-scroll" {...keyboardScrollProps} onGestureUpdate_CAN_CAUSE_INFINITE_RERENDER={setScrollGesture} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.wrap} style={{ backgroundColor: t.bg }}>
+      <ScrollView testID="plan-scroll" {...keyboardScrollProps} {...scrollProps} onGestureUpdate_CAN_CAUSE_INFINITE_RERENDER={setScrollGesture} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.wrap} style={{ backgroundColor: t.bg }}>
         <WeekHero
           today={weekdayOf(todayKey())}
           days={days.map((d) => ({ weekday: d.weekday, isRest: d.isRest, kinds: [...new Set(d.items.map((i) => i.kind))] }))}
@@ -342,8 +371,8 @@ export function PlanEditor({ onSaved, onCancel }: { onSaved: () => void; onCance
                       label={`Reorder ${it.name} on ${DAY_NAMES[d.weekday]}`}
                       testID={`drag-${it.name}-${d.weekday}`}
                       blocks={scrollGesture}
-                      onStart={() => startDrag(d.weekday, idx, it.key)}
-                      onMove={(dy) => moveDrag(d, dy)}
+                      onStart={() => startDrag(d, idx, it.key)}
+                      onMove={(dy, y) => moveDrag(d, dy, y)}
                       onEnd={(dy) => endDrag(d, dy)}
                       onCancel={cancelDrag}
                       onMoveUp={() => reorder(d.weekday, idx, idx - 1)}
