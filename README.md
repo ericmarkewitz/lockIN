@@ -49,6 +49,13 @@ If you're not sure, use `release:ios`. Bump `version` in `app.json` for a new us
 
 **Testers:** add them in App Store Connect under **TestFlight**. Internal testers (people on your team) can install right away. External testers can join with a public link once the build passes Beta App Review, which usually takes under a day.
 
+## Website (App Store pages)
+
+`docs/` is a static site served by GitHub Pages from `main` (`/docs`). App Store Connect links to two of its pages, so keep them true to the app:
+
+- **`docs/privacy.html`**: update it, and its effective date, whenever the app starts sending or storing data somewhere new: a network request, an SDK (analytics, crash reporting, ads), a permission, sync or accounts. Update the App Store privacy label in App Store Connect to match.
+- **`docs/support.html`**: its Disclaimer section repeats `DISCLAIMER` from `src/disclaimer.tsx` word for word. If you change one, change the other. Also fix any answer that stops being true, such as how notifications, Live Activities, export or deleting data work.
+
 ## Project layout
 
 ```
