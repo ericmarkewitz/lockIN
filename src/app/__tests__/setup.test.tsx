@@ -7,6 +7,7 @@ import { acceptDisclaimer } from '@/data/settings';
 import { DISCLAIMER_VERSION, DisclaimerProvider } from '@/disclaimer';
 import { DbProvider } from '@/db/DbContext';
 import type { Db } from '@/db/types';
+import { appRoutes } from '@/test/routes';
 import { createTestDb } from '@/test/testDb';
 import { ThemeProvider } from '@/theme';
 import { Screens } from '../_layout';
@@ -15,7 +16,7 @@ import Setup from '../setup';
 
 const renderApp = (db: Db) =>
   renderRouter(
-    {
+    appRoutes({
       _layout: () => (
         <GestureHandlerRootView style={{ flex: 1 }}>
           <DbProvider db={db}>
@@ -25,13 +26,24 @@ const renderApp = (db: Db) =>
       ),
       index: Index,
       setup: Setup,
-    },
+    }),
     { initialUrl: '/' },
   );
 
 // The root layout's Stack is nested inside expo-router's `__root` route.
 const stackRoutes = (r: Awaited<ReturnType<typeof renderApp>>) =>
   r.getRouterState()?.routes[0].state?.routes.map((route) => route.name);
+
+// A route map missing one of the layout's screens makes expo-router warn; keep the map complete.
+let warn: jest.SpyInstance;
+beforeEach(() => {
+  warn = jest.spyOn(console, 'warn');
+});
+afterEach(() => {
+  const layoutWarnings = warn.mock.calls.filter(([msg]) => String(msg).startsWith('[Layout children]'));
+  warn.mockRestore();
+  expect(layoutWarnings).toEqual([]);
+});
 
 describe('setup route', () => {
   it('lands on the calendar after first-run setup', async () => {
@@ -88,7 +100,7 @@ describe('root stack', () => {
     await markPlanComplete(db, '2026-11-01');
     await acceptDisclaimer(db, DISCLAIMER_VERSION);
     await renderRouter(
-      {
+      appRoutes({
         _layout: () => (
           <GestureHandlerRootView style={{ flex: 1 }}>
             <DbProvider db={db}>
@@ -102,7 +114,7 @@ describe('root stack', () => {
         ),
         index: Index,
         setup: Setup,
-      },
+      }),
       { initialUrl: '/' },
     );
     await fireEvent.press(await screen.findByLabelText('Plan'));
