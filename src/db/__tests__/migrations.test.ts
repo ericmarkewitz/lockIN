@@ -20,8 +20,10 @@ const UNDO_V12 = `UPDATE categories SET name = 'Yoga & Mobility' WHERE name = 'M
 const UNDO_V10 = `UPDATE exercises SET name = 'Dumbbell Curl' WHERE name = 'Bicep Curl' AND is_custom = 0;
   UPDATE exercises SET name = 'Barbell Row' WHERE name = 'Bent-Over Row' AND is_custom = 0`;
 
-// v14 to v16 run after every older migration, so each replay below undoes them first.
-const UNDO_V16 = 'ALTER TABLE exercises DROP COLUMN builtin_asks';
+// v14 to v17 run after every older migration, so each replay below undoes them first.
+const UNDO_V17 = `ALTER TABLE exercises DROP COLUMN equipment; ALTER TABLE exercises DROP COLUMN builtin_equipment;
+  ALTER TABLE plan_items DROP COLUMN equipment; ALTER TABLE workout_exercises DROP COLUMN equipment`;
+const UNDO_V16 = `${UNDO_V17}; ALTER TABLE exercises DROP COLUMN builtin_asks`;
 const UNDO_V15_ONLY = `ALTER TABLE exercises DROP COLUMN builtin_fields;
   ALTER TABLE plan_items DROP COLUMN fields; ALTER TABLE workout_exercises DROP COLUMN fields`;
 const UNDO_V14_ONLY = `ALTER TABLE exercises DROP COLUMN fields;
@@ -820,5 +822,39 @@ describe('migrations', () => {
       expect(await db.getFirstAsync("SELECT builtin_asks FROM exercises WHERE name = 'Squat'")).toEqual({ builtin_asks: 0 });
     });
   });
-});
 
+  describe('v17 records the equipment a lift was done with', () => {
+    async function upgradeFromV16(prepare: (db: Db) => Promise<void>) {
+      const raw = new DatabaseSync(':memory:');
+      const db = wrap(raw);
+      await migrate(db);
+      raw.exec(`${UNDO_V17}; PRAGMA user_version = 16`);
+      await prepare(db);
+      await migrate(db);
+      return db;
+    }
+    const bench = "(SELECT id FROM exercises WHERE name = 'Bench Press')";
+    const workoutWithBench = async (db: Db, date: string, logged: boolean) => {
+      const { lastInsertRowId: w } = await db.runAsync('INSERT INTO workouts (date) VALUES (?)', [date]);
+      const { lastInsertRowId: we } = await db.runAsync(`INSERT INTO workout_exercises (workout_id, exercise_id, position) VALUES (?, ${bench}, 0)`, [w]);
+      await db.runAsync('INSERT INTO sets (workout_exercise_id, set_number, weight) VALUES (?, 1, ?)', [we, logged ? 135 : null]);
+    };
+
+    it("leaves what was logged without equipment, and fills in the built-ins' choices", async () => {
+      const db = await upgradeFromV16((d) => workoutWithBench(d, '2026-11-02', true));
+      expect(await db.getFirstAsync('SELECT equipment FROM workout_exercises')).toEqual({ equipment: null });
+      expect(await db.getFirstAsync("SELECT equipment, builtin_equipment FROM exercises WHERE name = 'Bench Press'"))
+        .toEqual({ equipment: null, builtin_equipment: expect.stringMatching(/^barbell,/) });
+    });
+
+    it('drops upcoming days with nothing logged or changed, so they come back with equipment', async () => {
+      const db = await upgradeFromV16(async (d) => {
+        await workoutWithBench(d, '2999-01-04', false);
+        await workoutWithBench(d, '2999-01-05', true);
+        await workoutWithBench(d, '2000-01-03', false);
+      });
+      expect((await db.getAllAsync<{ date: string }>('SELECT date FROM workouts ORDER BY date')).map((r) => r.date))
+        .toEqual(['2000-01-03', '2999-01-05']);
+    });
+  });
+});

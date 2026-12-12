@@ -1,5 +1,6 @@
 import type { Db } from '@/db/types';
 import { estimateOneRepMax } from '@/lib/strength';
+import type { EquipmentId } from './equipment';
 import { resolveFields, type FieldId } from './fields';
 import { LOGGED_SET } from './logged';
 import type { CategoryKind } from './types';
@@ -37,24 +38,28 @@ export async function listLoggedWorkouts(
   return opts.limit ? list.slice(0, opts.limit) : list;
 }
 
+/**
+ * An exercise as done with one kind of equipment: each is listed, and its history kept, on its own.
+ * `equipment` is null for sets logged without any recorded.
+ */
 export type LoggedExercise = {
-  id: number; name: string; kind: CategoryKind; sessions: number; lastDate: string;
+  id: number; name: string; equipment: EquipmentId | null; kind: CategoryKind; sessions: number; lastDate: string;
   /** What it records by default now, which decides how its sessions are summed up. */
   fields: FieldId[];
 };
 
-/** Exercises with logged history, most recently performed first. */
+/** Exercises with logged history, one entry per equipment they were done with, most recently performed first. */
 export async function listLoggedExercises(db: Db): Promise<LoggedExercise[]> {
   const rows = await db.getAllAsync<Omit<LoggedExercise, 'fields'> & { fields: string | null; builtin_fields: string | null }>(
-    `SELECT e.id, e.name, c.kind, e.fields, e.builtin_fields, COUNT(DISTINCT w.id) AS sessions, MAX(w.date) AS lastDate
+    `SELECT e.id, e.name, we.equipment, c.kind, e.fields, e.builtin_fields, COUNT(DISTINCT w.id) AS sessions, MAX(w.date) AS lastDate
      FROM sets s
      JOIN workout_exercises we ON we.id = s.workout_exercise_id
      JOIN workouts w ON w.id = we.workout_id
      JOIN exercises e ON e.id = we.exercise_id
      JOIN categories c ON c.id = e.category_id
      WHERE ${LOGGED_SET}
-     GROUP BY e.id
-     ORDER BY lastDate DESC, e.name`,
+     GROUP BY e.id, we.equipment
+     ORDER BY lastDate DESC, e.name, we.equipment`,
   );
   return rows.map(({ builtin_fields, ...r }) => ({ ...r, fields: resolveFields(r.kind, r.fields, builtin_fields) }));
 }
@@ -80,8 +85,8 @@ export type ExerciseSession = {
   difficulty: number | null;
 };
 
-/** One entry per workout the exercise was logged in, newest first. */
-export async function getExerciseHistory(db: Db, exerciseId: number): Promise<ExerciseSession[]> {
+/** One entry per workout the exercise was logged in with this equipment (null: none recorded), newest first. */
+export async function getExerciseHistory(db: Db, exerciseId: number, equipment: EquipmentId | null): Promise<ExerciseSession[]> {
   const rows = await db.getAllAsync<{
     date: string; weight: number | null; reps: number | null; duration_min: number | null; distance: number | null;
     count: number | null; elevation: number | null; score: number | null; difficulty: number | null;
@@ -90,9 +95,9 @@ export async function getExerciseHistory(db: Db, exerciseId: number): Promise<Ex
      FROM sets s
      JOIN workout_exercises we ON we.id = s.workout_exercise_id
      JOIN workouts w ON w.id = we.workout_id
-     WHERE we.exercise_id = ? AND ${LOGGED_SET}
+     WHERE we.exercise_id = ? AND we.equipment IS ? AND ${LOGGED_SET}
      ORDER BY w.date DESC, s.set_number`,
-    [exerciseId],
+    [exerciseId, equipment],
   );
   const sum = (a: number | null, b: number | null) => (b === null ? a : (a ?? 0) + b);
   const max = (a: number | null, b: number | null) => (b === null ? a : Math.max(a ?? b, b));

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button, Card, Eyebrow, Segmented } from '@/components/ui';
+import { variantName } from '@/data/equipment';
 import {
   getExerciseHistory, listLoggedExercises, listLoggedWorkouts, type ExerciseSession, type LoggedExercise,
 } from '@/data/history';
@@ -73,8 +74,8 @@ export function HistoryScreen() {
   const workouts = useLoad(() => listLoggedWorkouts(db), [db]);
   const exercises = useLoad(() => listLoggedExercises(db), [db]);
   const sessions = useLoad(
-    async () => (exercise ? getExerciseHistory(db, exercise.id) : []),
-    [db, exercise?.id],
+    async () => (exercise ? getExerciseHistory(db, exercise.id, exercise.equipment) : []),
+    [db, exercise?.id, exercise?.equipment],
   );
   const units = useLoad(() => getUnits(db), [db]).data ?? { weight: 'lb', distance: 'mi' };
 
@@ -111,13 +112,18 @@ export function HistoryScreen() {
 
       {tab === 'exercises' && !exercise && exercises.data && (
         exercises.data.length ? exercises.data.map((e) => (
-          <Pressable key={e.id} accessibilityRole="button" accessibilityLabel={`${e.name} history`} onPress={() => setExercise(e)}>
+          <Pressable
+            key={`${e.id}:${e.equipment}`}
+            accessibilityRole="button"
+            accessibilityLabel={`${variantName(e.name, e.equipment)} history`}
+            onPress={() => setExercise(e)}
+          >
             <Card style={styles.row}>
               <View style={[styles.thumb, { backgroundColor: tint(t.primary, 0.1) }]}>
                 <KindIcon kind={e.kind} size={22} color={t.primary} />
               </View>
               <View style={styles.rowBody}>
-                <Text style={[styles.rowTitle, { color: t.text }]}>{e.name}</Text>
+                <Text style={[styles.rowTitle, { color: t.text }]}>{variantName(e.name, e.equipment)}</Text>
                 <Text style={{ color: t.muted }}>{e.sessions} session{e.sessions === 1 ? '' : 's'} · last {e.lastDate}</Text>
               </View>
               <Text style={[styles.chev, { color: t.muted }]}>›</Text>
@@ -129,9 +135,9 @@ export function HistoryScreen() {
       {tab === 'exercises' && exercise && (
         <View style={{ gap: 12 }}>
           <Button title="‹ Exercises" label="Back to exercises" variant="secondary" onPress={() => setExercise(null)} style={styles.back} />
-          <Text style={[styles.h2, { color: t.text }]}>{exercise.name}</Text>
+          <Text style={[styles.h2, { color: t.text }]}>{variantName(exercise.name, exercise.equipment)}</Text>
           {liftsForReps(exercise) && sessions.data && (
-            <LiftProgress name={exercise.name} points={recentTrend(sessions.data)} unit={units.weight} />
+            <LiftProgress name={variantName(exercise.name, exercise.equipment)} points={recentTrend(sessions.data)} unit={units.weight} />
           )}
           {(sessions.data ?? []).map((s) => (
             <Card key={s.date} style={styles.row}>

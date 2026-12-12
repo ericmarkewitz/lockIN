@@ -47,6 +47,7 @@ describe('PlanEditor', () => {
     await renderWithDb(<PlanEditor onSaved={jest.fn()} />, db);
     await fireEvent.press(await screen.findByLabelText('Add exercise to Monday'));
     await fireEvent.press(await screen.findByLabelText('Add Squat'));
+    await fireEvent.press(await screen.findByLabelText('Add Squat to the plan'));
     const field = await screen.findByLabelText('1 Squat sets and reps');
     expect(within(field).getByText('3 × 10')).toBeTruthy();
 
@@ -81,6 +82,7 @@ describe('PlanEditor', () => {
     await renderWithDb(<PlanEditor onSaved={onSaved} />, db);
     await fireEvent.press(await screen.findByLabelText('Add exercise to Monday'));
     await fireEvent.press(await screen.findByLabelText('Add Squat'));
+    await fireEvent.press(await screen.findByLabelText('Add Squat to the plan'));
     await fireEvent.press(await screen.findByLabelText('1 Squat sets and reps'));
     await fireEvent.press(within(screen.getByLabelText('Reps')).getByText('–'));
     await fireEvent.press(screen.getByLabelText('Done'));
@@ -108,6 +110,7 @@ describe('PlanEditor', () => {
     expect(within(screen.getByTestId('plan-day-2')).getByText('Nothing planned')).toBeTruthy();
     await fireEvent.press(screen.getByLabelText('Add exercise to Monday'));
     await fireEvent.press(await screen.findByLabelText('Add Lunge'));
+    await fireEvent.press(await screen.findByLabelText('Add Lunge to the plan'));
     expect(within(screen.getByTestId('plan-day-1')).getByText('2 exercises')).toBeTruthy();
   });
 
@@ -126,6 +129,7 @@ describe('PlanEditor', () => {
 
     await fireEvent.press(await screen.findByLabelText('Add exercise to Monday'));
     await fireEvent.press(await screen.findByLabelText('Add Bench Press'));
+    await fireEvent.press(await screen.findByLabelText('Add Bench Press to the plan'));
     await pickTargets('1 Bench Press sets and reps', 4, 6);
 
     await fireEvent.press(screen.getByLabelText('Add exercise to Wednesday'));
@@ -192,6 +196,7 @@ describe('PlanEditor', () => {
     await renderWithDb(<PlanEditor onSaved={jest.fn()} />, db);
     await fireEvent.press(await screen.findByLabelText('Add exercise to Monday'));
     await fireEvent.press(await screen.findByLabelText('Add Squat'));
+    await fireEvent.press(await screen.findByLabelText('Add Squat to the plan'));
     await fireEvent.press(await screen.findByLabelText('Remove Squat from Monday'));
     expect(screen.queryByLabelText('Remove Squat from Monday')).toBeNull();
   });
@@ -203,6 +208,8 @@ describe('PlanEditor', () => {
     for (const name of ['Squat', 'Leg Press', 'Lunge']) {
       await fireEvent.press(await screen.findByLabelText('Add exercise to Monday'));
       await fireEvent.press(await screen.findByLabelText(`Add ${name}`));
+      // Leg Press is only done on a machine, so it has no equipment to ask about.
+      if (name !== 'Leg Press') await fireEvent.press(await screen.findByLabelText(`Add ${name} to the plan`));
     }
     await pickTargets('1 Lunge sets and reps', 5, 10);
 
@@ -224,6 +231,7 @@ describe('PlanEditor', () => {
     for (const name of ['Squat', 'Lunge']) {
       await fireEvent.press(await screen.findByLabelText('Add exercise to Monday'));
       await fireEvent.press(await screen.findByLabelText(`Add ${name}`));
+      await fireEvent.press(await screen.findByLabelText(`Add ${name} to the plan`));
     }
     // Holding the handle stops the scroll view's own gesture from starting.
     const relations = () => (getByGestureTestId('drag-Squat-1') as { gestureRelations?: { blocksHandlers: number[] } }).gestureRelations;
@@ -326,6 +334,7 @@ describe('PlanEditor', () => {
     for (const name of ['Squat', 'Lunge']) {
       await fireEvent.press(await screen.findByLabelText('Add exercise to Monday'));
       await fireEvent.press(await screen.findByLabelText(`Add ${name}`));
+      await fireEvent.press(await screen.findByLabelText(`Add ${name} to the plan`));
     }
     await fireEvent(screen.getByLabelText('Reorder Squat on Monday'), 'accessibilityAction', { nativeEvent: { actionName: 'moveUp' } });
     await fireEvent(screen.getByLabelText('Reorder Lunge on Monday'), 'accessibilityAction', { nativeEvent: { actionName: 'moveDown' } });
@@ -424,10 +433,11 @@ describe('PlanEditor', () => {
       expect((await save()).targetDistance).toBeCloseTo(0.5, 9);
     });
 
-    it('adds an exercise with an obvious default without asking', async () => {
+    it('only asks for the equipment of a lift with an obvious default', async () => {
       await renderWithDb(<PlanEditor onSaved={jest.fn()} />, await createTestDb());
       await fireEvent.press(await screen.findByLabelText('Add exercise to Monday'));
       await fireEvent.press(await screen.findByLabelText('Add Squat'));
+      await fireEvent.press(await screen.findByLabelText('Add Squat to the plan'));
       expect(await screen.findByLabelText('1 Squat sets and reps')).toBeTruthy();
       expect(screen.queryByText('What to record')).toBeNull();
     });
@@ -439,6 +449,22 @@ describe('PlanEditor', () => {
       await fireEvent.press(screen.getByLabelText('Category Cardio'));
       await fireEvent.press(screen.getByLabelText('Create Bouldering'));
       expect(await screen.findByText('What to record')).toBeTruthy();
+    });
+
+    it('asks what equipment a lift is done with, starting on its default', async () => {
+      const db = await createTestDb();
+      const onSaved = jest.fn();
+      await renderWithDb(<PlanEditor onSaved={onSaved} />, db);
+      await fireEvent.press(await screen.findByLabelText('Add exercise to Monday'));
+      await fireEvent.press(await screen.findByLabelText('Add Bench Press'));
+      expect(screen.getByLabelText('Equipment Barbell').props.accessibilityState).toMatchObject({ selected: true });
+      expect(screen.queryByText('What to record')).toBeNull();
+      await fireEvent.press(screen.getByLabelText('Equipment Dumbbell'));
+      await fireEvent.press(screen.getByLabelText('Add Bench Press to the plan'));
+      expect(await screen.findByText('Dumbbell')).toBeTruthy();
+      await fireEvent.press(screen.getByText('Save plan'));
+      await waitFor(() => expect(onSaved).toHaveBeenCalled());
+      expect((await getPlan(db)).find((d) => d.weekday === 1)!.items[0]).toMatchObject({ ownEquipment: 'dumbbell' });
     });
 
     it('changes what any plan item records from its row', async () => {
@@ -454,6 +480,21 @@ describe('PlanEditor', () => {
       expect((await getPlan(db)).find((d) => d.weekday === 1)!.items[0]).toMatchObject({
         ownFields: ['duration', 'distance', 'elevation'], targetDurationMin: 30,
       });
+    });
+
+    it('changes the equipment of a plan item from its row, and shows it', async () => {
+      const db = await createTestDb();
+      await setPlanDay(db, 1, { isRest: false, items: [{ exerciseId: await findByName(db, 'Bench Press'), targetSets: 3 }] });
+      const onSaved = jest.fn();
+      await renderWithDb(<PlanEditor onSaved={onSaved} />, db);
+      expect(await screen.findByText('Barbell')).toBeTruthy();
+      await fireEvent.press(screen.getByLabelText('Change what Bench Press records on Monday'));
+      await fireEvent.press(screen.getByLabelText('Equipment Smith machine'));
+      await fireEvent.press(screen.getByLabelText('Save Bench Press'));
+      expect(await screen.findByText('Smith machine')).toBeTruthy();
+      await fireEvent.press(screen.getByText('Save plan'));
+      await waitFor(() => expect(onSaved).toHaveBeenCalled());
+      expect((await getPlan(db)).find((d) => d.weekday === 1)!.items[0]).toMatchObject({ ownEquipment: 'smith', targetSets: 3 });
     });
 
     it('starts a newly added plank on 3 sets and no reps', async () => {

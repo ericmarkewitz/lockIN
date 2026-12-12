@@ -5,6 +5,7 @@ import { Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, Vi
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { SafeAreaInsetsContext, type EdgeInsets } from 'react-native-safe-area-context';
 
+import { AskEquipment, needsEquipment } from '@/components/AskEquipment';
 import { ChangeRecords } from '@/components/ChangeRecords';
 import { DifficultyButton } from '@/components/DifficultyButton';
 import { DurationButton } from '@/components/DurationButton';
@@ -15,6 +16,7 @@ import { ExerciseMotionFor } from '@/components/motion/ExerciseMotion';
 import { RestTimer } from '@/components/RestTimer';
 import { UnitPill } from '@/components/UnitPill';
 import { Segmented } from '@/components/ui';
+import { EQUIPMENT } from '@/data/equipment';
 import { findSimilarExercises } from '@/data/exercises';
 import { getRestAlerts, getRestSeconds, type Units } from '@/data/settings';
 import { FIELDS, type FieldId, type FieldInput } from '@/data/fields';
@@ -97,6 +99,8 @@ export function WorkoutMode({ date }: { date: string }) {
   const [switching, setSwitching] = useState(false);
   /** Changing what the current exercise records for today. */
   const [changing, setChanging] = useState(false);
+  /** Day exercises already asked what equipment they're done with, so a put-off question isn't asked again. */
+  const [askedEquipment, setAskedEquipment] = useState<ReadonlySet<number>>(new Set());
 
   if (!data) return <View style={[styles.screen, { backgroundColor: t.bg }]} />;
 
@@ -210,7 +214,7 @@ export function WorkoutMode({ date }: { date: string }) {
                 step={step}
                 exerciseCount={exercises.length}
                 units={units}
-                last={last[step.exercise.exerciseId] ?? null}
+                last={last[step.exercise.id] ?? null}
                 rest={rest && {
                   endsAt: rest.endsAt,
                   newExercise: rest.afterExerciseId !== step.exercise.id,
@@ -243,6 +247,17 @@ export function WorkoutMode({ date }: { date: string }) {
       </View>
       </View>
       {changing && step && <ChangeRecords exercise={step.exercise} onDone={() => { setChanging(false); reload(); }} />}
+      {/* A lift with no equipment recorded asks for it on reaching it. */}
+      {step && !changing && !switching && needsEquipment(step.exercise) && !askedEquipment.has(step.exercise.id) && (
+        <AskEquipment
+          key={step.exercise.id}
+          exercise={step.exercise}
+          onDone={(saved) => {
+            setAskedEquipment(new Set([...askedEquipment, step.exercise.id]));
+            if (saved) reload();
+          }}
+        />
+      )}
       {switching && step && (
         <SwitchSheet
           current={step.exercise}
@@ -659,7 +674,8 @@ function Hero({
   // The figure gets whatever room the name and the set leave; its glow is 1.15× the figure.
   const [room, setRoom] = useState<{ width: number; height: number } | null>(null);
   const size = room ? Math.min(220, room.width / 1.15, room.height / 1.15) : 160;
-  const kind = [exercise.categoryName, exercise.subcategory].filter(Boolean).join(' · ');
+  const kind = [exercise.categoryName, exercise.subcategory, exercise.equipment && EQUIPMENT[exercise.equipment].label]
+    .filter(Boolean).join(' · ');
   return (
     <Animated.View
       entering={FadeInDown.duration(260)}

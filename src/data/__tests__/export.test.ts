@@ -56,6 +56,18 @@ describe('buildExport', () => {
     expect((await buildExport(db, { fields: ['exercise'] })).csv).not.toContain('Subcategory');
   });
 
+  it('exports the equipment as a selectable column, blank when there is none', async () => {
+    const db = await seeded();
+    const { csv } = await buildExport(db, { fields: ['exercise', 'equipment'] });
+    expect(csv.split('\r\n')).toEqual([
+      'Exercise,Equipment',
+      'Bench Press,Barbell',
+      'Bench Press,Barbell',
+      'Running,',
+      '',
+    ]);
+  });
+
   it('can include unlogged sets', async () => {
     const db = await seeded();
     const { rows } = await buildExport(db, { fields: allFields, includeUnlogged: true });

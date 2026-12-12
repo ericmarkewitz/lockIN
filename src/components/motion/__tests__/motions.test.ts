@@ -5,6 +5,7 @@ import { skeleton } from '../skeleton';
 
 const exercise = (name: string, isCustom = false): Exercise => ({
   id: 1, categoryId: 1, name, isCustom, categoryName: 'Lifts', categoryKind: 'strength', subcategory: null, alsoIn: [], fields: ['weight', 'reps'], asksWhatToRecord: false,
+  equipment: null, equipmentChoices: [],
 });
 
 describe('motions', () => {

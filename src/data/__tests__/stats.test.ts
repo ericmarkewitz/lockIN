@@ -142,17 +142,17 @@ describe('getLiftTrend', () => {
 
   it('has a point per session for one and three months, oldest first', async () => {
     const { db, bench } = await twiceAWeek();
-    expect(await getLiftTrend(db, bench, { range: '1m', today: TODAY })).toEqual([
+    expect(await getLiftTrend(db, bench, 'barbell', { range: '1m', today: TODAY })).toEqual([
       { date: '2026-10-26', oneRepMax: 120 }, { date: '2026-10-28', oneRepMax: 115 },
       { date: '2026-11-02', oneRepMax: 125 }, { date: '2026-11-04', oneRepMax: 130 },
     ]);
-    expect(await getLiftTrend(db, bench, { range: '3m', today: TODAY })).toHaveLength(6);
+    expect(await getLiftTrend(db, bench, 'barbell', { range: '3m', today: TODAY })).toHaveLength(6);
   });
 
   it('uses the best estimate of each set in a session', async () => {
     const { db, bench } = await seeded();
     await log(db, MON2, [{ weight: 130, reps: 10 }, { weight: 140, reps: 5 }]);
-    expect(await getLiftTrend(db, bench, { range: '1m', today: TODAY })).toEqual([{ date: MON2, oneRepMax: 173.3 }]);
+    expect(await getLiftTrend(db, bench, 'barbell', { range: '1m', today: TODAY })).toEqual([{ date: MON2, oneRepMax: 173.3 }]);
   });
 
   it('keeps the best session of each week for six months and a year', async () => {
@@ -160,20 +160,20 @@ describe('getLiftTrend', () => {
     const expected = [
       { date: '2026-09-09', oneRepMax: 110 }, { date: '2026-10-26', oneRepMax: 120 }, { date: '2026-11-04', oneRepMax: 130 },
     ];
-    expect(await getLiftTrend(db, bench, { range: '6m', today: TODAY })).toEqual(expected);
-    expect(await getLiftTrend(db, bench, { range: '1y', today: TODAY })).toEqual(expected);
+    expect(await getLiftTrend(db, bench, 'barbell', { range: '6m', today: TODAY })).toEqual(expected);
+    expect(await getLiftTrend(db, bench, 'barbell', { range: '1y', today: TODAY })).toEqual(expected);
   });
 
   it('shows every session for all time when the lift goes back three months or less', async () => {
     const { db, bench } = await twiceAWeek();
-    expect(await getLiftTrend(db, bench, { range: 'all', today: TODAY })).toHaveLength(6);
+    expect(await getLiftTrend(db, bench, 'barbell', { range: 'all', today: TODAY })).toHaveLength(6);
   });
 
   it('keeps the best session of each week for all time when the lift goes back up to a year', async () => {
     const { db, bench } = await twiceAWeek();
     await log(db, '2026-01-05', [{ weight: 90, reps: 1 }]);
     await log(db, '2026-11-09', [{ weight: 128, reps: 1 }]); // same month as the 130, a different week
-    expect(await getLiftTrend(db, bench, { range: 'all', today: TODAY })).toEqual([
+    expect(await getLiftTrend(db, bench, 'barbell', { range: 'all', today: TODAY })).toEqual([
       { date: '2026-01-05', oneRepMax: 90 },
       { date: '2026-09-09', oneRepMax: 110 }, { date: '2026-10-26', oneRepMax: 120 }, { date: '2026-11-04', oneRepMax: 130 },
       { date: '2026-11-09', oneRepMax: 128 },
@@ -184,7 +184,7 @@ describe('getLiftTrend', () => {
     const { db, bench } = await twiceAWeek();
     await log(db, '2025-06-02', [{ weight: 90, reps: 1 }]);
     await log(db, '2026-11-09', [{ weight: 128, reps: 1 }]); // same month as the 130
-    expect(await getLiftTrend(db, bench, { range: 'all', today: TODAY })).toEqual([
+    expect(await getLiftTrend(db, bench, 'barbell', { range: 'all', today: TODAY })).toEqual([
       { date: '2025-06-02', oneRepMax: 90 },
       { date: '2026-09-09', oneRepMax: 110 }, { date: '2026-10-26', oneRepMax: 120 }, { date: '2026-11-04', oneRepMax: 130 },
     ]);
@@ -192,13 +192,13 @@ describe('getLiftTrend', () => {
 
   it('leaves out sessions before the range', async () => {
     const { db, bench } = await twiceAWeek();
-    expect((await getLiftTrend(db, bench, { range: '1m', today: TODAY }))[0].date).toBe('2026-10-26');
+    expect((await getLiftTrend(db, bench, 'barbell', { range: '1m', today: TODAY }))[0].date).toBe('2026-10-26');
   });
 
   it('leaves out sets without weight', async () => {
     const { db, pullup } = await seeded();
     await log(db, WED2, [{ reps: 10 }], 1);
-    expect(await getLiftTrend(db, pullup, { range: '1m', today: TODAY })).toEqual([]);
+    expect(await getLiftTrend(db, pullup, 'bodyweight', { range: '1m', today: TODAY })).toEqual([]);
   });
 });
 
@@ -208,8 +208,8 @@ describe('listTrackedLifts', () => {
     for (const d of [MON1, MON2, '2026-11-09']) await log(db, d, [{ weight: 100, reps: 5 }]);
     for (const d of [MON1, MON2]) await log(db, d, [{ weight: 200, reps: 5 }], 1);
     expect(await listTrackedLifts(db)).toEqual([
-      { id: bench, name: 'Bench Press', sessions: 3 },
-      { id: squat, name: 'Squat', sessions: 2 },
+      { id: bench, name: 'Bench Press', equipment: 'barbell', sessions: 3 },
+      { id: squat, name: 'Squat', equipment: 'barbell', sessions: 2 },
     ]);
   });
 

@@ -2,7 +2,7 @@ import { fireEvent, screen } from '@testing-library/react-native';
 
 import { setPlanDay } from '@/data/plan';
 import { getStatsRange, setDistanceUnit, setStatsRange, setWeightUnit } from '@/data/settings';
-import { ensureWorkout, updateSet } from '@/data/workouts';
+import { ensureWorkout, setWorkoutExerciseEquipment, updateSet } from '@/data/workouts';
 import { findByName } from '@/test/helpers';
 import { renderWithDb } from '@/test/render';
 import { createTestDb } from '@/test/testDb';
@@ -44,6 +44,19 @@ describe('HistoryScreen', () => {
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/day/[date]', params: { date: '2026-10-26' } });
   });
 
+  it('lists a lift done with other equipment as its own exercise, with its own sessions', async () => {
+    const db = await setup();
+    const w = await ensureWorkout(db, '2026-11-09');
+    await setWorkoutExerciseEquipment(db, w.exercises[0].id, 'dumbbell');
+    await updateSet(db, w.exercises[0].sets[0].id, { weight: 60, reps: 8, completed: true });
+    await renderWithDb(<HistoryScreen />, db);
+    await fireEvent.press(await screen.findByLabelText('Exercises'));
+    await fireEvent.press(await screen.findByLabelText('Bench Press · Dumbbell history'));
+    expect(await screen.findByText('Bench Press · Dumbbell')).toBeTruthy();
+    expect(screen.getByText('2026-11-09')).toBeTruthy();
+    expect(screen.queryByText('2026-11-02')).toBeNull();
+  });
+
   it('shows an empty state when nothing is logged', async () => {
     const db = await setup(false);
     await renderWithDb(<HistoryScreen />, db);
@@ -55,7 +68,7 @@ describe('HistoryScreen', () => {
     const db = await setup();
     await renderWithDb(<HistoryScreen />, db);
     await fireEvent.press(await screen.findByLabelText('Exercises'));
-    await fireEvent.press(await screen.findByLabelText('Bench Press history'));
+    await fireEvent.press(await screen.findByLabelText('Bench Press · Barbell history'));
     expect(await screen.findByText('2026-11-02')).toBeTruthy();
     expect(screen.getByText('Best 140 lb × 5 · Est. 1RM 163.3 lb')).toBeTruthy();
     expect(screen.getByText('Best 130 lb × 10 · Est. 1RM 173.3 lb')).toBeTruthy();
@@ -103,7 +116,7 @@ describe('HistoryScreen', () => {
     await setWeightUnit(db, 'kg');
     await renderWithDb(<HistoryScreen />, db);
     await fireEvent.press(await screen.findByLabelText('Exercises'));
-    await fireEvent.press(await screen.findByLabelText('Bench Press history'));
+    await fireEvent.press(await screen.findByLabelText('Bench Press · Barbell history'));
     expect(await screen.findByText('Best 63.5 kg × 5 · Est. 1RM 74.07 kg')).toBeTruthy();
   });
 
@@ -111,9 +124,9 @@ describe('HistoryScreen', () => {
     const db = await setup();
     await renderWithDb(<HistoryScreen />, db);
     await fireEvent.press(await screen.findByLabelText('Exercises'));
-    await fireEvent.press(await screen.findByLabelText('Bench Press history'));
+    await fireEvent.press(await screen.findByLabelText('Bench Press · Barbell history'));
     await fireEvent.press(await screen.findByLabelText('Back to exercises'));
-    expect(await screen.findByLabelText('Bench Press history')).toBeTruthy();
+    expect(await screen.findByLabelText('Bench Press · Barbell history')).toBeTruthy();
   });
 
   describe('Stats', () => {
@@ -158,7 +171,7 @@ describe('HistoryScreen', () => {
     it('charts the estimated 1RM of a lift logged more than once', async () => {
       const db = await setup();
       await renderWithDb(<HistoryScreen />, db);
-      expect(await screen.findByLabelText('Bench Press estimated 1RM, 2 sessions, from 173.3 to 163.3 lb')).toBeTruthy();
+      expect(await screen.findByLabelText('Bench Press · Barbell estimated 1RM, 2 sessions, from 173.3 to 163.3 lb')).toBeTruthy();
       expect(screen.getByText('-10 lb since Oct 26')).toBeTruthy();
     });
 
@@ -166,8 +179,8 @@ describe('HistoryScreen', () => {
       const db = await setup();
       await logOn(db, 'Squat', [['2026-10-19', 200, 1], ['2026-11-09', 225, 1]]);
       await renderWithDb(<HistoryScreen />, db);
-      await fireEvent.press(await screen.findByLabelText('Chart Squat'));
-      expect(await screen.findByLabelText('Squat estimated 1RM, 2 sessions, from 200 to 225 lb')).toBeTruthy();
+      await fireEvent.press(await screen.findByLabelText('Chart Squat · Barbell'));
+      expect(await screen.findByLabelText('Squat · Barbell estimated 1RM, 2 sessions, from 200 to 225 lb')).toBeTruthy();
       expect(screen.getByText('+25 lb since Oct 19')).toBeTruthy();
     });
 
@@ -190,10 +203,10 @@ describe('HistoryScreen', () => {
       const db = await setup();
       await logOn(db, 'Bench Press', [['2026-06-01', 100, 1]]);
       await renderWithDb(<HistoryScreen />, db);
-      expect(await screen.findByLabelText(/^Bench Press estimated 1RM, 2 sessions/)).toBeTruthy();
+      expect(await screen.findByLabelText(/^Bench Press · Barbell estimated 1RM, 2 sessions/)).toBeTruthy();
 
       await fireEvent.press(screen.getByLabelText('6M'));
-      expect(await screen.findByLabelText(/^Bench Press estimated 1RM, 3 sessions, from 100 to/)).toBeTruthy();
+      expect(await screen.findByLabelText(/^Bench Press · Barbell estimated 1RM, 3 sessions, from 100 to/)).toBeTruthy();
       expect(screen.getByText('Per month')).toBeTruthy();
       expect(screen.getByLabelText('Jun: 100 lb')).toBeTruthy();
       expect(await getStatsRange(db)).toBe('6m');
@@ -211,9 +224,9 @@ describe('HistoryScreen', () => {
       const db = await createTestDb();
       await logOn(db, 'Deadlift', [['2026-06-01', 300, 1], ['2026-06-08', 310, 1]]);
       await renderWithDb(<HistoryScreen />, db);
-      expect(await screen.findByText('Not enough Deadlift sessions in this range.')).toBeTruthy();
+      expect(await screen.findByText('Not enough Deadlift · Barbell sessions in this range.')).toBeTruthy();
       await fireEvent.press(screen.getByLabelText('All'));
-      expect(await screen.findByLabelText('Deadlift estimated 1RM, 2 sessions, from 300 to 310 lb')).toBeTruthy();
+      expect(await screen.findByLabelText('Deadlift · Barbell estimated 1RM, 2 sessions, from 300 to 310 lb')).toBeTruthy();
     });
   });
 
@@ -221,8 +234,8 @@ describe('HistoryScreen', () => {
     const db = await setup();
     await renderWithDb(<HistoryScreen />, db);
     await fireEvent.press(await screen.findByLabelText('Exercises'));
-    await fireEvent.press(await screen.findByLabelText('Bench Press history'));
-    expect(await screen.findByLabelText('Bench Press estimated 1RM, 2 sessions, from 173.3 to 163.3 lb')).toBeTruthy();
+    await fireEvent.press(await screen.findByLabelText('Bench Press · Barbell history'));
+    expect(await screen.findByLabelText('Bench Press · Barbell estimated 1RM, 2 sessions, from 173.3 to 163.3 lb')).toBeTruthy();
   });
 
   describe('exercises that record something else', () => {

@@ -335,6 +335,28 @@ const MIGRATIONS: ((db: Db) => Promise<void>)[] = [
   async (db) => {
     await db.execAsync('ALTER TABLE exercises ADD COLUMN builtin_asks INTEGER NOT NULL DEFAULT 0');
   },
+  // Records the equipment a lift is done with (barbell, dumbbell, machine…), so its sets are only
+  // compared with sets done the same way. `exercises.builtin_equipment` is the catalog's list,
+  // default first (kept in step by syncCatalog); `exercises.equipment` the default the user picked;
+  // a plan item's null follows the exercise. A day's is copied in when the day is made, so what was
+  // logged before this has none and stays apart. Upcoming days with nothing logged or changed by
+  // hand are dropped, to be made again from the plan with equipment.
+  async (db) => {
+    await db.execAsync(`
+      ALTER TABLE exercises ADD COLUMN equipment TEXT;
+      ALTER TABLE exercises ADD COLUMN builtin_equipment TEXT;
+      ALTER TABLE plan_items ADD COLUMN equipment TEXT;
+      ALTER TABLE workout_exercises ADD COLUMN equipment TEXT;
+      DELETE FROM workouts
+      WHERE date >= date('now', 'localtime') AND notes IS NULL AND is_customized = 0
+        AND NOT EXISTS (
+          SELECT 1 FROM workout_exercises we JOIN sets s ON s.workout_exercise_id = we.id
+          WHERE we.workout_id = workouts.id
+            AND (s.completed = 1 OR s.reps IS NOT NULL OR s.weight IS NOT NULL OR s.duration_min IS NOT NULL OR s.distance IS NOT NULL
+              OR s.count IS NOT NULL OR s.elevation IS NOT NULL OR s.score IS NOT NULL OR s.difficulty IS NOT NULL)
+        );
+    `);
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS.length;

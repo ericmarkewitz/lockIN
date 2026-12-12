@@ -1,5 +1,6 @@
 import { datesInRange, weekdayOf } from '@/lib/dates';
 import type { Db } from '@/db/types';
+import { checkEquipment, equipmentChoices, isEquipmentId, resolveEquipment, type EquipmentId, type EquipmentSource } from './equipment';
 import { normalizeFields, resolveFields, serializeFields, type FieldId } from './fields';
 import { LOGGED_SET } from './logged';
 import { getPlan, getPlanHistory } from './plan';
@@ -13,6 +14,7 @@ type WeRow = {
   target_duration_min: number | null; target_distance: number | null; target_count: number | null;
   exercise_name: string; is_custom: number; category_name: string; category_kind: CategoryKind; subcategory: string | null;
   fields: string | null; exercise_fields: string | null; exercise_builtin_fields: string | null; has_logged_sets: number;
+  equipment: string | null; exercise_equipment: string | null; exercise_builtin_equipment: string | null;
 };
 type SetRow = {
   id: number; workout_exercise_id: number; set_number: number; target_reps: number | null; reps: number | null;
@@ -42,26 +44,9 @@ const toSet = (s: SetRow): WorkoutSet => ({
   isLogged: !!s.is_logged,
 });
 
-export async function getWorkout(db: Db, date: string): Promise<Workout | null> {
-  const w = await db.getFirstAsync<{ id: number; date: string; is_rest: number; notes: string | null }>(
-    'SELECT id, date, is_rest, notes FROM workouts WHERE date = ?',
-    [date],
-  );
-  if (!w) return null;
-  const wes = await db.getAllAsync<WeRow>(
-    `SELECT we.*, e.name AS exercise_name, e.is_custom, e.subcategory, e.fields AS exercise_fields,
-       e.builtin_fields AS exercise_builtin_fields, c.name AS category_name, c.kind AS category_kind,
-       EXISTS (SELECT 1 FROM sets s WHERE s.workout_exercise_id = we.id AND ${LOGGED_SET}) AS has_logged_sets
-     FROM workout_exercises we JOIN exercises e ON e.id = we.exercise_id JOIN categories c ON c.id = e.category_id
-     WHERE we.workout_id = ? ORDER BY we.position, we.id`,
-    [w.id],
-  );
-  const sets = await db.getAllAsync<SetRow>(
-    `SELECT ${SET_FIELDS} FROM sets s JOIN workout_exercises we ON we.id = s.workout_exercise_id
-     WHERE we.workout_id = ? ORDER BY s.set_number`,
-    [w.id],
-  );
-  const exercises: WorkoutExercise[] = wes.map((we) => ({
+function toWorkoutExercise(we: WeRow, sets: WorkoutSet[]): WorkoutExercise {
+  const source = { kind: we.category_kind, isCustom: !!we.is_custom, builtin: we.exercise_builtin_equipment };
+  return {
     id: we.id,
     exerciseId: we.exercise_id,
     exerciseName: we.exercise_name,
@@ -76,10 +61,37 @@ export async function getWorkout(db: Db, date: string): Promise<Workout | null> 
     targetCount: we.target_count,
     fields: resolveFields(we.category_kind, we.fields, we.exercise_fields, we.exercise_builtin_fields),
     defaultFields: resolveFields(we.category_kind, we.exercise_fields, we.exercise_builtin_fields),
+    // Kept as it was done, even if the catalog stops offering it.
+    equipment: isEquipmentId(we.equipment) ? we.equipment : null,
+    defaultEquipment: resolveEquipment(source, we.exercise_equipment),
+    equipmentChoices: equipmentChoices(source),
     hasLoggedSets: !!we.has_logged_sets,
     isCustom: !!we.is_custom,
-    sets: sets.filter((s) => s.workout_exercise_id === we.id).map(toSet),
-  }));
+    sets,
+  };
+}
+
+export async function getWorkout(db: Db, date: string): Promise<Workout | null> {
+  const w = await db.getFirstAsync<{ id: number; date: string; is_rest: number; notes: string | null }>(
+    'SELECT id, date, is_rest, notes FROM workouts WHERE date = ?',
+    [date],
+  );
+  if (!w) return null;
+  const wes = await db.getAllAsync<WeRow>(
+    `SELECT we.*, e.name AS exercise_name, e.is_custom, e.subcategory, e.fields AS exercise_fields,
+       e.builtin_fields AS exercise_builtin_fields, e.equipment AS exercise_equipment,
+       e.builtin_equipment AS exercise_builtin_equipment, c.name AS category_name, c.kind AS category_kind,
+       EXISTS (SELECT 1 FROM sets s WHERE s.workout_exercise_id = we.id AND ${LOGGED_SET}) AS has_logged_sets
+     FROM workout_exercises we JOIN exercises e ON e.id = we.exercise_id JOIN categories c ON c.id = e.category_id
+     WHERE we.workout_id = ? ORDER BY we.position, we.id`,
+    [w.id],
+  );
+  const sets = await db.getAllAsync<SetRow>(
+    `SELECT ${SET_FIELDS} FROM sets s JOIN workout_exercises we ON we.id = s.workout_exercise_id
+     WHERE we.workout_id = ? ORDER BY s.set_number`,
+    [w.id],
+  );
+  const exercises = wes.map((we) => toWorkoutExercise(we, sets.filter((s) => s.workout_exercise_id === we.id).map(toSet)));
   return { id: w.id, date: w.date, isRest: !!w.is_rest, notes: w.notes, exercises };
 }
 
@@ -92,18 +104,23 @@ async function insertWorkoutExercise(
   db: Db, workoutId: number, exerciseId: number, position: number, t: Targets,
   /** What this day records for it, e.g. its plan item's pick; null follows the exercise's default. */
   fields: readonly FieldId[] | null = null,
+  /** The equipment it's done with, e.g. its plan item's; left out, the exercise's default. Copied in, so later changes to the default leave this day alone. */
+  equipment?: EquipmentId | null,
 ): Promise<number> {
-  const cat = await db.getFirstAsync<{ kind: CategoryKind }>(
-    'SELECT c.kind FROM exercises e JOIN categories c ON c.id = e.category_id WHERE e.id = ?',
+  const cat = await db.getFirstAsync<{ kind: CategoryKind; is_custom: number; equipment: string | null; builtin_equipment: string | null }>(
+    'SELECT c.kind, e.is_custom, e.equipment, e.builtin_equipment FROM exercises e JOIN categories c ON c.id = e.category_id WHERE e.id = ?',
     [exerciseId],
   );
   if (!cat) throw new Error(`Unknown exercise ${exerciseId}`);
+  const source = { kind: cat.kind, isCustom: !!cat.is_custom, builtin: cat.builtin_equipment };
+  if (equipment !== undefined) checkEquipment(source, equipment);
   const { lastInsertRowId } = await db.runAsync(
-    `INSERT INTO workout_exercises (workout_id, exercise_id, position, target_sets, target_reps, target_duration_min, target_distance, target_count, fields)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO workout_exercises (workout_id, exercise_id, position, target_sets, target_reps, target_duration_min, target_distance, target_count, fields, equipment)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       workoutId, exerciseId, position, t.targetSets ?? null, t.targetReps ?? null, t.targetDurationMin ?? null,
       t.targetDistance ?? null, t.targetCount ?? null, fields && serializeFields(fields),
+      equipment === undefined ? resolveEquipment(source, cat.equipment) : equipment,
     ],
   );
   const n = initialSetCount(cat.kind, t);
@@ -140,7 +157,7 @@ export async function ensureWorkout(db: Db, date: string): Promise<Workout> {
       date, day.isRest ? 1 : 0,
     ]);
     for (const [i, item] of day.items.entries()) {
-      await insertWorkoutExercise(db, lastInsertRowId, item.exerciseId, i, item, item.ownFields);
+      await insertWorkoutExercise(db, lastInsertRowId, item.exerciseId, i, item, item.ownFields, item.equipment);
     }
   });
   return (await getWorkout(db, date))!;
@@ -221,6 +238,64 @@ export async function setWorkoutExerciseFields(db: Db, workoutExerciseId: number
   });
 }
 
+/**
+ * Changes the equipment a day's exercise was done with, leaving the exercise's default and the
+ * plan alone. Its sets are then compared with sets done with that equipment. Null records none.
+ * It counts as a change by hand, so plan edits keep it.
+ */
+export async function setWorkoutExerciseEquipment(db: Db, workoutExerciseId: number, equipment: EquipmentId | null): Promise<void> {
+  const ex = await db.getFirstAsync<{ kind: CategoryKind; is_custom: number; builtin_equipment: string | null }>(
+    `SELECT c.kind, e.is_custom, e.builtin_equipment FROM workout_exercises we JOIN exercises e ON e.id = we.exercise_id
+     JOIN categories c ON c.id = e.category_id WHERE we.id = ?`,
+    [workoutExerciseId],
+  );
+  if (!ex) throw new Error('Exercise not found in this workout');
+  const source: EquipmentSource = { kind: ex.kind, isCustom: !!ex.is_custom, builtin: ex.builtin_equipment };
+  checkEquipment(source, equipment);
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('UPDATE workout_exercises SET equipment = ? WHERE id = ?', [equipment, workoutExerciseId]);
+    await markCustomizedByExercise(db, workoutExerciseId);
+  });
+}
+
+/**
+ * Workouts other than the one holding `exceptWorkoutExerciseId` where this exercise was logged with
+ * no equipment recorded: what `assignEquipment` would tie to the equipment picked.
+ */
+export async function countUnrecordedSessions(db: Db, exerciseId: number, exceptWorkoutExerciseId: number): Promise<number> {
+  const row = await db.getFirstAsync<{ n: number }>(
+    `SELECT COUNT(DISTINCT we.workout_id) AS n FROM workout_exercises we
+     WHERE we.exercise_id = ? AND we.equipment IS NULL AND we.id != ?
+       AND EXISTS (SELECT 1 FROM sets s WHERE s.workout_exercise_id = we.id AND ${LOGGED_SET})`,
+    [exerciseId, exceptWorkoutExerciseId],
+  );
+  return row?.n ?? 0;
+}
+
+/**
+ * Records what a lift with no equipment recorded is done with: on this day, and on every other day
+ * it was done with none (sets logged before equipment was), so they're compared with this one from
+ * now on. A custom lift with no default takes it as its default, so new days start on it.
+ */
+export async function assignEquipment(db: Db, workoutExerciseId: number, equipment: EquipmentId): Promise<void> {
+  const ex = await db.getFirstAsync<{ exercise_id: number; kind: CategoryKind; is_custom: number; builtin_equipment: string | null }>(
+    `SELECT we.exercise_id, c.kind, e.is_custom, e.builtin_equipment FROM workout_exercises we
+     JOIN exercises e ON e.id = we.exercise_id JOIN categories c ON c.id = e.category_id WHERE we.id = ?`,
+    [workoutExerciseId],
+  );
+  if (!ex) throw new Error('Exercise not found in this workout');
+  checkEquipment({ kind: ex.kind, isCustom: !!ex.is_custom, builtin: ex.builtin_equipment }, equipment);
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('UPDATE workout_exercises SET equipment = ? WHERE id = ?', [equipment, workoutExerciseId]);
+    await db.runAsync(
+      'UPDATE workout_exercises SET equipment = ? WHERE exercise_id = ? AND equipment IS NULL',
+      [equipment, ex.exercise_id],
+    );
+    await db.runAsync('UPDATE exercises SET equipment = ? WHERE id = ? AND is_custom = 1 AND equipment IS NULL', [equipment, ex.exercise_id]);
+    await markCustomizedByExercise(db, workoutExerciseId);
+  });
+}
+
 /** Strength only: cardio, yoga and mobility log a single entry per exercise. */
 export async function addSet(db: Db, workoutExerciseId: number): Promise<void> {
   const cat = await db.getFirstAsync<{ kind: CategoryKind }>(
@@ -260,15 +335,16 @@ export async function removeSet(db: Db, setId: number): Promise<void> {
   });
 }
 
+/** Adds an exercise to a day, done with `equipment` (null: none), or the exercise's default when left out. */
 export async function addExerciseToWorkout(
-  db: Db, workoutId: number, exerciseId: number, targets: Targets = {},
+  db: Db, workoutId: number, exerciseId: number, targets: Targets = {}, equipment?: EquipmentId | null,
 ): Promise<{ id: number }> {
   let id = 0;
   await db.withTransactionAsync(async () => {
     const r = await db.getFirstAsync<{ n: number | null }>(
       'SELECT MAX(position) AS n FROM workout_exercises WHERE workout_id = ?', [workoutId],
     );
-    id = await insertWorkoutExercise(db, workoutId, exerciseId, (r?.n ?? -1) + 1, targets);
+    id = await insertWorkoutExercise(db, workoutId, exerciseId, (r?.n ?? -1) + 1, targets, null, equipment);
     await db.runAsync('UPDATE workouts SET is_customized = 1 WHERE id = ?', [workoutId]);
   });
   return { id };
@@ -411,17 +487,20 @@ export async function setWorkoutNotes(db: Db, date: string, notes: string): Prom
   await db.runAsync('UPDATE workouts SET notes = ? WHERE date = ?', [notes.trim() || null, date]);
 }
 
-/** Most recent workout before `beforeDate` with logged sets for this exercise. */
+/**
+ * Most recent workout before `beforeDate` with logged sets for this exercise done with this
+ * equipment. Null equipment matches only sets logged without any.
+ */
 export async function getLastPerformance(
-  db: Db, exerciseId: number, beforeDate: string,
+  db: Db, exerciseId: number, equipment: EquipmentId | null, beforeDate: string,
 ): Promise<{ date: string; sets: WorkoutSet[] } | null> {
   const row = await db.getFirstAsync<{ date: string; we_id: number }>(
     `SELECT w.date, we.id AS we_id FROM workouts w
      JOIN workout_exercises we ON we.workout_id = w.id
-     WHERE we.exercise_id = ? AND w.date < ?
+     WHERE we.exercise_id = ? AND we.equipment IS ? AND w.date < ?
        AND EXISTS (SELECT 1 FROM sets s WHERE s.workout_exercise_id = we.id AND ${LOGGED_SET})
      ORDER BY w.date DESC LIMIT 1`,
-    [exerciseId, beforeDate],
+    [exerciseId, equipment, beforeDate],
   );
   if (!row) return null;
   const sets = await db.getAllAsync<SetRow>(
@@ -499,12 +578,15 @@ export async function refreshUntouchedWorkouts(db: Db, fromDate: string): Promis
   );
 }
 
-/** A day as the workout screens show it: its workout, the user's units, and each exercise's last performance. */
+/**
+ * A day as the workout screens show it: its workout, the user's units, and the last performance
+ * of each of its exercises (by workout exercise id) with the equipment it's done with today.
+ */
 export async function loadDay(db: Db, date: string) {
   const workout = await ensureWorkout(db, date);
   const units = await getUnits(db);
   const last: Record<number, { date: string; sets: WorkoutSet[] } | null> = {};
-  for (const e of workout.exercises) last[e.exerciseId] = await getLastPerformance(db, e.exerciseId, date);
+  for (const e of workout.exercises) last[e.id] = await getLastPerformance(db, e.exerciseId, e.equipment, date);
   return { workout, units, last };
 }
 

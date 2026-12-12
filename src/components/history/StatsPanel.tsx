@@ -3,8 +3,9 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BarChart } from '@/components/charts/BarChart';
 import { Card, Eyebrow, Segmented, SectionTitle, tapFeedback } from '@/components/ui';
+import { variantName } from '@/data/equipment';
 import { getStatsRange, setStatsRange, type StatsRange, type WeightUnit } from '@/data/settings';
-import { getLiftTrend, getLifetimeStats, getVolumeSeries, listTrackedLifts, type VolumeSeries } from '@/data/stats';
+import { getLiftTrend, getLifetimeStats, getVolumeSeries, listTrackedLifts, type TrackedLift, type VolumeSeries } from '@/data/stats';
 import { useDb } from '@/db/DbContext';
 import { useLoad } from '@/hooks/useLoad';
 import { parseDateKey } from '@/lib/dates';
@@ -25,6 +26,9 @@ function barLabel(start: string, series: VolumeSeries): string {
   const month = d.toLocaleString('en-US', { month: 'short' });
   return series.bars.length > 12 ? `${month} ’${String(d.getFullYear()).slice(2)}` : month;
 }
+
+/** A lift and its equipment, which are charted apart. */
+const liftKey = (l: TrackedLift) => `${l.id}:${l.equipment}`;
 
 function Stat({ label, value, unit }: { label: string; value: string; unit?: string }) {
   const t = useTheme();
@@ -53,12 +57,13 @@ export function StatsPanel({ unit }: { unit: WeightUnit }) {
   const range = chosenRange ?? savedRange;
   const volume = useLoad(async () => (range ? getVolumeSeries(db, { range }) : null), [db, range]).data;
   const lifts = useLoad(() => listTrackedLifts(db), [db]).data;
-  const [picked, setPicked] = useState<number | null>(null);
-  const lift = lifts?.find((l) => l.id === picked) ?? lifts?.[0];
+  const [picked, setPicked] = useState<string | null>(null);
+  const lift = lifts?.find((l) => liftKey(l) === picked) ?? lifts?.[0];
   const trend = useLoad(
-    async () => (lift && range ? getLiftTrend(db, lift.id, { range }) : null),
-    [db, lift?.id, range],
+    async () => (lift && range ? getLiftTrend(db, lift.id, lift.equipment, { range }) : null),
+    [db, lift?.id, lift?.equipment, range],
   ).data;
+  const liftName = lift && variantName(lift.name, lift.equipment);
 
   const pickRange = (r: StatsRange) => {
     setChosenRange(r);
@@ -105,23 +110,24 @@ export function StatsPanel({ unit }: { unit: WeightUnit }) {
         <>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
             {lifts.map((l) => {
-              const on = l.id === lift?.id;
+              const on = !!lift && liftKey(l) === liftKey(lift);
+              const name = variantName(l.name, l.equipment);
               return (
                 <Pressable
-                  key={l.id}
+                  key={liftKey(l)}
                   accessibilityRole="button"
-                  accessibilityLabel={`Chart ${l.name}`}
+                  accessibilityLabel={`Chart ${name}`}
                   accessibilityState={{ selected: on }}
-                  onPress={() => { tapFeedback(); setPicked(l.id); }}
+                  onPress={() => { tapFeedback(); setPicked(liftKey(l)); }}
                   style={[styles.chip, { backgroundColor: on ? t.text : tint(t.primary, 0.08) }]}
                 >
-                  <Text style={[styles.chipText, { color: on ? t.bg : t.text }]}>{l.name}</Text>
+                  <Text style={[styles.chipText, { color: on ? t.bg : t.text }]}>{name}</Text>
                 </Pressable>
               );
             })}
           </ScrollView>
-          {lift && trend && (
-            <LiftProgress name={lift.name} points={trend} unit={unit} emptyText={`Not enough ${lift.name} sessions in this range.`} />
+          {liftName && trend && (
+            <LiftProgress name={liftName} points={trend} unit={unit} emptyText={`Not enough ${liftName} sessions in this range.`} />
           )}
         </>
       ))}

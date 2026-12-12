@@ -167,7 +167,8 @@ const set = (n: number): WorkoutSet => ({
 const ex = (name: string, sets: WorkoutSet[], kind: CategoryKind = 'strength', over: Partial<WorkoutExercise> = {}): WorkoutExercise => ({
   id: 1, exerciseId: 1, exerciseName: name, categoryName: 'Lifts', categoryKind: kind, subcategory: null,
   position: 0, targetSets: sets.length, targetReps: 10, targetDurationMin: null, targetDistance: null, targetCount: null,
-  fields: [...DEFAULT_FIELDS[kind]], defaultFields: [...DEFAULT_FIELDS[kind]], hasLoggedSets: false, isCustom: false, sets, ...over,
+  fields: [...DEFAULT_FIELDS[kind]], defaultFields: [...DEFAULT_FIELDS[kind]],
+  equipment: null, defaultEquipment: null, equipmentChoices: [], hasLoggedSets: false, isCustom: false, sets, ...over,
 });
 const rest = { startedAt: 1_000, endsAt: 91_000 };
 const accent = '#60a5fa';

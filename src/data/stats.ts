@@ -1,6 +1,7 @@
 import type { Db } from '@/db/types';
 import { addDays, addMonths, startOfMonth, startOfWeek, todayKey, type DateKey } from '@/lib/dates';
 import { estimateOneRepMax } from '@/lib/strength';
+import type { EquipmentId } from './equipment';
 import type { StatsRange } from './settings';
 import { LOGGED_SET } from './logged';
 
@@ -110,17 +111,19 @@ function trendGroup(range: StatsRange, firstDate: DateKey | undefined, today: Da
 }
 
 /**
- * A lift's estimated 1RM (lb, Epley) over `range`, oldest first: the best set of each session,
+ * A lift's estimated 1RM (lb, Epley) with one kind of equipment (null: none recorded) over `range`, oldest first: the best set of each session,
  * thinned to the best session per week or month for long ranges so the line stays readable (see `trendGroup`).
  */
-export async function getLiftTrend(db: Db, exerciseId: number, { range, today = todayKey() }: RangeOpts): Promise<TrendPoint[]> {
+export async function getLiftTrend(
+  db: Db, exerciseId: number, equipment: EquipmentId | null, { range, today = todayKey() }: RangeOpts,
+): Promise<TrendPoint[]> {
   const from = rangeStart(range, today);
-  const params: unknown[] = [exerciseId, today];
+  const params: unknown[] = [exerciseId, equipment, today];
   if (from) params.push(from);
   const rows = await db.getAllAsync<{ date: DateKey; weight: number; reps: number }>(
     `SELECT w.date, s.weight, s.reps
      ${FROM_LOGGED_SETS}
-     WHERE we.exercise_id = ? AND ${LOGGED_SET} AND s.weight > 0 AND s.reps > 0 AND w.date <= ?
+     WHERE we.exercise_id = ? AND we.equipment IS ? AND ${LOGGED_SET} AND s.weight > 0 AND s.reps > 0 AND w.date <= ?
        ${from ? 'AND w.date >= ?' : ''}
      ORDER BY w.date`,
     params,
@@ -136,16 +139,20 @@ export async function getLiftTrend(db: Db, exerciseId: number, { range, today = 
   return [...best.values()];
 }
 
-export type TrackedLift = { id: number; name: string; sessions: number };
+/** A lift as done with one kind of equipment (null: none recorded), charted on its own. */
+export type TrackedLift = { id: number; name: string; equipment: EquipmentId | null; sessions: number };
 
-/** Strength exercises with a weighted set on at least two days, enough to draw a trend. Most sessions first. */
+/**
+ * Strength exercises with a weighted set on at least two days with the same equipment, enough to
+ * draw a trend; one entry per equipment. Most sessions first.
+ */
 export async function listTrackedLifts(db: Db): Promise<TrackedLift[]> {
   return db.getAllAsync<TrackedLift>(
-    `SELECT e.id, e.name, COUNT(DISTINCT w.id) AS sessions
+    `SELECT e.id, e.name, we.equipment, COUNT(DISTINCT w.id) AS sessions
      ${FROM_LOGGED_SETS}
      WHERE ${LOGGED_SET} AND c.kind = 'strength' AND s.weight > 0 AND s.reps > 0
-     GROUP BY e.id
+     GROUP BY e.id, we.equipment
      HAVING sessions >= 2
-     ORDER BY sessions DESC, e.name`,
+     ORDER BY sessions DESC, e.name, we.equipment`,
   );
 }

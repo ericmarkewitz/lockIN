@@ -55,7 +55,7 @@ describe('ExportScreen', () => {
     await renderWithDb(<ExportScreen today="2026-11-04" />, db);
     for (const label of [
       'Weekday', 'Category', 'Subcategory', 'Set number', 'Duration', 'Distance', 'Elevation gain', 'Count (steps, routes…)',
-      'What was counted', 'Score', 'Difficulty', 'Completed', 'Workout notes', 'Reps',
+      'Equipment', 'What was counted', 'Score', 'Difficulty', 'Completed', 'Workout notes', 'Reps',
     ]) {
       await fireEvent.press(screen.getByLabelText(`Include ${label}`));
     }
@@ -115,7 +115,7 @@ describe('ExportScreen', () => {
     const db = await setup();
     await renderWithDb(<ExportScreen today="2026-11-04" />, db);
     for (const label of [
-      'Date', 'Weekday', 'Category', 'Subcategory', 'Exercise', 'Set number', 'Reps', 'Weight', 'Duration', 'Distance',
+      'Date', 'Weekday', 'Category', 'Subcategory', 'Exercise', 'Equipment', 'Set number', 'Reps', 'Weight', 'Duration', 'Distance',
       'Elevation gain', 'Count (steps, routes…)', 'What was counted', 'Score', 'Difficulty', 'Completed', 'Workout notes',
     ]) {
       await fireEvent.press(screen.getByLabelText(`Include ${label}`));
