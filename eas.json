@@ -3,6 +3,12 @@
     "appVersionSource": "remote"
   },
   "build": {
+    "simulator": {
+      "developmentClient": true,
+      "ios": {
+        "simulator": true
+      }
+    },
     "production": {
       "channel": "production",
       "autoIncrement": true

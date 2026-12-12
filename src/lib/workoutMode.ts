@@ -19,6 +19,13 @@ export function workoutSteps(exercises: WorkoutExercise[]): Step[] {
     exercise.sets.map((set, setIndex) => ({ exercise, exerciseIndex, set, setIndex })));
 }
 
+/** What a rest-over alert says comes next: the lift and set, or just the exercise when it logs one entry. */
+export function restAlertText({ exercise, set }: Step): string {
+  return exercise.categoryKind === 'strength'
+    ? `Up next: ${exercise.exerciseName} · Set ${set.setNumber} of ${exercise.sets.length}`
+    : `Up next: ${exercise.exerciseName}`;
+}
+
 /** Index of the first set not done, or -1 when everything is. */
 export const firstOpenStep = (steps: Step[]) => steps.findIndex((s) => !s.set.completed);
 

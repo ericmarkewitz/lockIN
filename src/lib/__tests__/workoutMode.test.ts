@@ -1,6 +1,6 @@
 import type { CategoryKind, WorkoutExercise, WorkoutSet } from '@/data/types';
 import { DEFAULT_FIELDS } from '@/data/fields';
-import { firstOpenStep, formatSets, groupThousands, nextOpenStep, suggestEntry, workoutSteps, workoutVolume } from '../workoutMode';
+import { firstOpenStep, formatSets, restAlertText, groupThousands, nextOpenStep, suggestEntry, workoutSteps, workoutVolume } from '../workoutMode';
 
 const set = (n: number, over: Partial<WorkoutSet> = {}): WorkoutSet => ({
   id: n, setNumber: n, targetReps: 10, reps: null, weight: null, durationMin: null, distance: null,
@@ -27,6 +27,18 @@ describe('workoutSteps', () => {
     expect(steps.map((s) => [s.exercise.exerciseName, s.set.id, s.setIndex, s.exerciseIndex])).toEqual([
       ['Bench', 1, 0, 0], ['Bench', 2, 1, 0], ['Squat', 3, 0, 1],
     ]);
+  });
+});
+
+describe('restAlertText', () => {
+  it('names the lift and the set that comes after the rest', () => {
+    const [, second] = workoutSteps([ex('Bench', [set(1), set(2)])]);
+    expect(restAlertText(second)).toBe('Up next: Bench · Set 2 of 2');
+  });
+
+  it('names only the exercise when it logs one entry', () => {
+    const [run] = workoutSteps([ex('Running', [set(1)], 'cardio')]);
+    expect(restAlertText(run)).toBe('Up next: Running');
   });
 });
 

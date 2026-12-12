@@ -38,7 +38,22 @@
         }
       ],
       "expo-sqlite",
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
+        }
+      ],
+      [
+        "expo-widgets",
+        {
+          "bundleIdentifier": "com.ericmarkewitz.lockin.ExpoWidgetsTarget",
+          "groupIdentifier": "group.com.ericmarkewitz.lockin",
+          "widgets": []
+        }
+      ],
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true,

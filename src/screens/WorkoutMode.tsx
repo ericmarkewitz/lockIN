@@ -16,7 +16,7 @@ import { RestTimer } from '@/components/RestTimer';
 import { UnitPill } from '@/components/UnitPill';
 import { Segmented } from '@/components/ui';
 import { findSimilarExercises } from '@/data/exercises';
-import { getRestSeconds, type Units } from '@/data/settings';
+import { getRestAlerts, getRestSeconds, type Units } from '@/data/settings';
 import { FIELDS, type FieldId, type FieldInput } from '@/data/fields';
 import type { WorkoutExercise, WorkoutSet } from '@/data/types';
 import {
@@ -24,15 +24,17 @@ import {
 } from '@/data/workouts';
 import { useDb } from '@/db/DbContext';
 import { useLoad } from '@/hooks/useLoad';
+import { useRestAlerts } from '@/hooks/useRestAlerts';
 import { fieldUnit, formatTargets, fromDisplayField, toDisplayField } from '@/lib/fields';
 import { parseNumber } from '@/lib/numbers';
+import { restAlertFor, type RestAlert } from '@/lib/restAlerts';
 import { moveItem } from '@/lib/reorder';
 import { otherDistanceUnit, otherWeightUnit } from '@/lib/units';
 import { MAX_REPS } from '@/lib/wheel';
 import {
   firstOpenStep, formatEntry, formatSets, groupThousands, nextOpenStep, suggestEntry, workoutSteps, workoutVolume, type Step,
 } from '@/lib/workoutMode';
-import { accentGradient, tint, useTheme } from '@/theme';
+import { accentGradient, THEMES, tint, useTheme, useThemeSettings } from '@/theme';
 
 const NO_INSETS: EdgeInsets = { top: 0, bottom: 0, left: 0, right: 0 };
 
@@ -54,7 +56,15 @@ const WHOLE: readonly FieldInput[] = ['reps', 'count'];
 const DISTANCE_LIKE: readonly FieldInput[] = ['distance', 'shortDistance', 'elevation'];
 /** When a rest that starts now ends. Kept out of the component: it reads the clock. */
 const restUntil = (seconds: number) => Date.now() + seconds * 1000;
+/** A rest of `seconds` starting now. */
+const restFrom = (seconds: number) => ({ startedAt: Date.now(), endsAt: restUntil(seconds) });
 const show = (n: number | null) => (n === null ? '' : String(Math.round(n * 100) / 100));
+
+/** Alerts outside the app while a rest runs. A component so the hook can sit below the loading return. */
+function RestAlerts({ rest }: { rest: Omit<RestAlert, 'icon'> | null }) {
+  useRestAlerts(rest);
+  return null;
+}
 
 /** A light tap to confirm a logged set. Nothing where the platform has no haptics. */
 function tap() {
@@ -66,7 +76,7 @@ function tap() {
 }
 
 async function load(db: ReturnType<typeof useDb>, date: string) {
-  return { ...(await loadDay(db, date)), restSeconds: await getRestSeconds(db) };
+  return { ...(await loadDay(db, date)), restSeconds: await getRestSeconds(db), restAlerts: await getRestAlerts(db) };
 }
 
 /**
@@ -77,12 +87,13 @@ async function load(db: ReturnType<typeof useDb>, date: string) {
 export function WorkoutMode({ date }: { date: string }) {
   const db = useDb();
   const t = useTheme();
+  const { themeId } = useThemeSettings();
   const router = useRouter();
   const { data, reload } = useLoad(() => load(db, date), [db, date]);
   const insets = useInsets();
   const [cursor, setCursor] = useState<Cursor>(null);
   /** A running rest, and the exercise it followed (to say when the next set is a new lift). */
-  const [rest, setRest] = useState<{ endsAt: number; afterExerciseId: number } | null>(null);
+  const [rest, setRest] = useState<{ startedAt: number; endsAt: number; afterExerciseId: number } | null>(null);
   const [switching, setSwitching] = useState(false);
   /** Changing what the current exercise records for today. */
   const [changing, setChanging] = useState(false);
@@ -107,7 +118,7 @@ export function WorkoutMode({ date }: { date: string }) {
     await updateSet(db, steps[index].set.id, { ...patch, completed: true });
     await reload();
     setRest(!wasDone && next !== -1 && restSeconds > 0
-      ? { endsAt: restUntil(restSeconds), afterExerciseId: steps[index].exercise.id }
+      ? { ...restFrom(restSeconds), afterExerciseId: steps[index].exercise.id }
       : null);
     goTo(next);
   };
@@ -165,6 +176,9 @@ export function WorkoutMode({ date }: { date: string }) {
   );
   return (
     <KeyboardAvoider scrolls={false}>
+      <RestAlerts
+        rest={data.restAlerts && rest && step ? restAlertFor(step, rest, THEMES[themeId].dark.primary) : null}
+      />
       <View style={[styles.screen, { backgroundColor: t.bg }]}>
       {/* The tinted screen is the card, running under the status bar and out to the edges. */}
       <View

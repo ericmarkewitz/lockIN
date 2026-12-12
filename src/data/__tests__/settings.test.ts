@@ -3,8 +3,8 @@ import { findByName } from '@/test/helpers';
 import { setPlanDay } from '../plan';
 import {
   acceptDisclaimer, hasAcceptedDisclaimer,
-  getAppearance, getDistanceUnit, getRestSeconds, getThemeId, getThemeSettings, getUnits, getWeightUnit,
-  REST_OPTIONS, getStatsRange, setStatsRange, STATS_RANGES, setAppearance, setDistanceUnit, setRestSeconds, setThemeId, setWeightUnit, THEME_IDS,
+  getAppearance, getDistanceUnit, getRestAlerts, getRestSeconds, getThemeId, getThemeSettings, getUnits, getWeightUnit,
+  REST_OPTIONS, getStatsRange, setStatsRange, STATS_RANGES, setAppearance, setDistanceUnit, setRestAlerts, setRestSeconds, setThemeId, setWeightUnit, THEME_IDS,
 } from '../settings';
 import { ensureWorkout, getWorkout, updateSet } from '../workouts';
 
@@ -157,6 +157,15 @@ describe('rest timer setting', () => {
     const db = await createTestDb();
     await setRestSeconds(db, 0);
     expect(await getRestSeconds(db)).toBe(0);
+  });
+
+  it('alerts when a rest ends by default, and can stop', async () => {
+    const db = await createTestDb();
+    expect(await getRestAlerts(db)).toBe(true);
+    await setRestAlerts(db, false);
+    expect(await getRestAlerts(db)).toBe(false);
+    await setRestAlerts(db, true);
+    expect(await getRestAlerts(db)).toBe(true);
   });
 
   it('offers off and a few common rests', () => {
