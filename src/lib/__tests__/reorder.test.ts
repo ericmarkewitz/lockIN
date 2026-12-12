@@ -1,4 +1,4 @@
-import { clampDragOffset, dropIndex, dropIndexByHeights, moveItem } from '../reorder';
+import { clampDragOffset, dropIndex, dropIndexByHeights, edgeScrollSpeed, moveItem } from '../reorder';
 
 describe('moveItem', () => {
   it('moves an item forward and back without mutating the input', () => {
@@ -78,5 +78,38 @@ describe('clampDragOffset', () => {
 
   it('keeps a lone row in place', () => {
     expect(clampDragOffset(0, 80, 50, 1)).toBe(0);
+  });
+});
+
+describe('edgeScrollSpeed', () => {
+  // A visible area from 100 to 700, with the default 80pt edges.
+  const at = (y: number) => edgeScrollSpeed(y, 100, 700);
+
+  it("doesn't scroll while the finger is away from both edges", () => {
+    expect(at(181)).toBe(0);
+    expect(at(400)).toBe(0);
+    expect(at(619)).toBe(0);
+  });
+
+  it('scrolls up near the top and down near the bottom', () => {
+    expect(at(150)).toBeLessThan(0);
+    expect(at(650)).toBeGreaterThan(0);
+  });
+
+  it('starts slowly and speeds up the closer the finger gets to the edge', () => {
+    expect(Math.abs(at(175))).toBeLessThan(Math.abs(at(130)));
+    expect(at(625)).toBeLessThan(at(690));
+    expect(Math.abs(at(175))).toBeLessThan(200);
+  });
+
+  it('tops out at the same speed at, or past, either edge', () => {
+    expect(at(100)).toBe(at(40));
+    expect(at(700)).toBe(at(760));
+    expect(at(700)).toBe(-at(100));
+  });
+
+  it('shrinks the edges to share a short visible area', () => {
+    expect(edgeScrollSpeed(150, 100, 200)).toBe(0);
+    expect(edgeScrollSpeed(110, 100, 200)).toBeLessThan(0);
   });
 });

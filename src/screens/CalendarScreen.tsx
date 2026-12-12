@@ -12,6 +12,7 @@ import { IconButton, Segmented } from '@/components/ui';
 import { getRangeSummary } from '@/data/workouts';
 import type { DaySummary } from '@/data/types';
 import { useDb } from '@/db/DbContext';
+import { useEdgeScroll } from '@/hooks/useEdgeScroll';
 import { useLoad } from '@/hooks/useLoad';
 import { inPeriod, periodLabel, periodRange, shiftAnchor, type ViewMode } from '@/lib/calendar';
 import { todayKey, weekDates } from '@/lib/dates';
@@ -21,6 +22,8 @@ import { WorkoutView } from './WorkoutView';
 export function CalendarScreen({ today = todayKey() }: { today?: string }) {
   const db = useDb();
   const t = useTheme();
+  // Holding a card near the top or bottom of the day scrolls it for the card.
+  const { scrollProps, edgeScroll } = useEdgeScroll();
   const router = useRouter();
   const [mode, setMode] = useState<ViewMode>('week');
   const [anchor, setAnchor] = useState(today);
@@ -41,6 +44,7 @@ export function CalendarScreen({ today = todayKey() }: { today?: string }) {
     <ScrollView
       testID="calendar-scroll"
       {...keyboardScrollProps}
+      {...scrollProps}
       contentInsetAdjustmentBehavior="never"
       // Week and month are laid out to fit the screen; only a day's workout can outgrow it.
       scrollEnabled={mode === 'day'}
@@ -86,7 +90,7 @@ export function CalendarScreen({ today = todayKey() }: { today?: string }) {
         <IconButton icon={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} fallback="›" label="Next" size={36} onPress={() => setAnchor(shiftAnchor(anchor, mode, 1))} />
       </View>
 
-      {mode === 'day' && <WorkoutView key={anchor} date={anchor} />}
+      {mode === 'day' && <WorkoutView key={anchor} date={anchor} edgeScroll={edgeScroll} />}
       {mode === 'week' && <WeekView dates={weekDates(anchor)} byDate={byDate} today={today} onOpen={open} onSwap={setSwapping} />}
       {mode === 'month' && <MonthView anchor={anchor} byDate={byDate} today={today} onPick={pick} />}
     </ScrollView>

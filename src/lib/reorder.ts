@@ -39,3 +39,25 @@ export function dropIndexByHeights(from: number, dy: number, heights: readonly (
   }
   return to;
 }
+
+/** How close to the top or bottom of the visible area a drag has to get to scroll the page. */
+export const SCROLL_EDGE = 80;
+const SCROLL_MIN_SPEED = 60;
+const SCROLL_MAX_SPEED = 700;
+
+/**
+ * Points per second to scroll a page while a dragged item's finger is at `y`, in a visible area
+ * running from `top` to `bottom`: negative scrolls up, 0 holds still. It starts slowly at the
+ * inner side of an edge and speeds up toward the very edge, so the user controls the pace.
+ */
+export function edgeScrollSpeed(y: number, top: number, bottom: number, edge = SCROLL_EDGE): number {
+  const zone = Math.min(edge, (bottom - top) / 3);
+  if (zone <= 0) return 0;
+  const speed = (depth: number) => {
+    const d = Math.min(1, depth / zone);
+    return SCROLL_MIN_SPEED + (SCROLL_MAX_SPEED - SCROLL_MIN_SPEED) * d * d;
+  };
+  if (y < top + zone) return -speed(top + zone - y);
+  if (y > bottom - zone) return speed(y - (bottom - zone));
+  return 0;
+}

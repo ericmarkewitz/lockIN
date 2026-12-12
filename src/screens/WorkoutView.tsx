@@ -18,6 +18,7 @@ import {
   setRestDay, setWorkoutNotes, shownExercises, updateSet, type SetPatch,
 } from '@/data/workouts';
 import { useDb } from '@/db/DbContext';
+import type { EdgeScroll } from '@/hooks/useEdgeScroll';
 import { useLoad } from '@/hooks/useLoad';
 import { defaultTargets, formatTargets } from '@/lib/fields';
 import { dropIndexByHeights, moveItem } from '@/lib/reorder';
@@ -34,9 +35,11 @@ type Props = {
   date: string;
   /** Told when an exercise drag starts and ends, so the screen can hold its scrolling still. */
   onDragChange?: (dragging: boolean) => void;
+  /** The page's scroll view, scrolled while a dragged card is held near its top or bottom. */
+  edgeScroll?: EdgeScroll;
 };
 
-export function WorkoutView({ date, onDragChange }: Props) {
+export function WorkoutView({ date, onDragChange, edgeScroll }: Props) {
   const db = useDb();
   const t = useTheme();
   const router = useRouter();
@@ -59,6 +62,8 @@ export function WorkoutView({ date, onDragChange }: Props) {
   const [drag, setDrag] = useState<{ from: number; over: number; height: number } | null>(null);
   const dragRef = useRef(drag);
   const [dragY] = useState(() => new Animated.Value(0));
+  /** How far the finger itself has moved; the page scrolling under it adds to that. */
+  const fingerDy = useRef(0);
   const cardHeights = useRef(new Map<number, number>());
 
   const act = useCallback(async (fn: () => Promise<unknown>) => { await fn(); await reload(); }, [reload]);
@@ -87,26 +92,39 @@ export function WorkoutView({ date, onDragChange }: Props) {
     onDragChange?.(next !== null);
   };
   const heights = () => exercises.map((e) => cardHeights.current.get(e.id));
-  const startDrag = (from: number) => {
-    dragY.setValue(0);
-    setDragState({ from, over: from, height: cardHeights.current.get(exercises[from].id) ?? 0 });
-  };
-  const moveDrag = (dy: number) => {
+  /** The card's distance from its slot: the finger's, plus however far the page has scrolled. */
+  const dragDistance = () => fingerDy.current + (edgeScroll?.scrolled() ?? 0);
+  const followDrag = () => {
     const cur = dragRef.current;
     if (!cur) return;
+    const dy = dragDistance();
     dragY.setValue(dy);
     const over = dropIndexByHeights(cur.from, dy, heights(), GAP);
     if (over !== cur.over) setDragState({ ...cur, over });
   };
+  const startDrag = (from: number) => {
+    fingerDy.current = 0;
+    dragY.setValue(0);
+    setDragState({ from, over: from, height: cardHeights.current.get(exercises[from].id) ?? 0 });
+    edgeScroll?.begin(followDrag);
+  };
+  const moveDrag = (dy: number, absoluteY: number) => {
+    fingerDy.current = dy;
+    edgeScroll?.move(absoluteY);
+    followDrag();
+  };
   const cancelDrag = () => {
+    edgeScroll?.end();
     dragY.setValue(0);
     setDragState(null);
   };
   const endDrag = (dy: number) => {
     const cur = dragRef.current;
     if (!cur) return;
+    fingerDy.current = dy;
+    const to = dropIndexByHeights(cur.from, dragDistance(), heights(), GAP);
     cancelDrag();
-    reorder(cur.from, dropIndexByHeights(cur.from, dy, heights(), GAP));
+    reorder(cur.from, to);
   };
   /** Cards between the dragged one and its drop slot slide out of its way. */
   const cardShift = (idx: number) => {
@@ -196,6 +214,7 @@ export function WorkoutView({ date, onDragChange }: Props) {
                     <View style={styles.handle}>
                       <DragHandle
                         label={`Reorder ${ex.exerciseName}`}
+                        testID={`drag-${ex.exerciseName}`}
                         onStart={() => startDrag(idx)}
                         onMove={moveDrag}
                         onEnd={endDrag}
