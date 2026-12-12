@@ -3,9 +3,11 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BarChart } from '@/components/charts/BarChart';
 import { Card, Eyebrow, Segmented, SectionTitle, tapFeedback } from '@/components/ui';
-import { variantName } from '@/data/equipment';
+import { EQUIPMENT, variantName } from '@/data/equipment';
 import { getStatsRange, setStatsRange, type StatsRange, type WeightUnit } from '@/data/settings';
-import { getLiftTrend, getLifetimeStats, getVolumeSeries, listTrackedLifts, type TrackedLift, type VolumeSeries } from '@/data/stats';
+import {
+  getLiftTrend, getLifetimeStats, getVolumeSeries, groupTrackedLifts, listTrackedLifts, type TrackedLift, type VolumeSeries,
+} from '@/data/stats';
 import { useDb } from '@/db/DbContext';
 import { useLoad } from '@/hooks/useLoad';
 import { parseDateKey } from '@/lib/dates';
@@ -58,7 +60,9 @@ export function StatsPanel({ unit }: { unit: WeightUnit }) {
   const volume = useLoad(async () => (range ? getVolumeSeries(db, { range }) : null), [db, range]).data;
   const lifts = useLoad(() => listTrackedLifts(db), [db]).data;
   const [picked, setPicked] = useState<string | null>(null);
+  const groups = lifts && groupTrackedLifts(lifts);
   const lift = lifts?.find((l) => liftKey(l) === picked) ?? lifts?.[0];
+  const group = groups?.find((g) => g.id === lift?.id);
   const trend = useLoad(
     async () => (lift && range ? getLiftTrend(db, lift.id, lift.equipment, { range }) : null),
     [db, lift?.id, lift?.equipment, range],
@@ -109,23 +113,47 @@ export function StatsPanel({ unit }: { unit: WeightUnit }) {
       ) : (
         <>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-            {lifts.map((l) => {
-              const on = !!lift && liftKey(l) === liftKey(lift);
-              const name = variantName(l.name, l.equipment);
+            {groups!.map((g) => {
+              const on = g.id === lift?.id;
               return (
                 <Pressable
-                  key={liftKey(l)}
+                  key={g.id}
                   accessibilityRole="button"
-                  accessibilityLabel={`Chart ${name}`}
+                  accessibilityLabel={`Chart ${g.name}`}
                   accessibilityState={{ selected: on }}
-                  onPress={() => { tapFeedback(); setPicked(liftKey(l)); }}
+                  // Opens on its variant with the most sessions; the one charted stays if it's this lift.
+                  onPress={() => { tapFeedback(); if (!on) setPicked(liftKey(g.variants[0])); }}
                   style={[styles.chip, { backgroundColor: on ? t.text : tint(t.primary, 0.08) }]}
                 >
-                  <Text style={[styles.chipText, { color: on ? t.bg : t.text }]}>{name}</Text>
+                  <Text style={[styles.chipText, { color: on ? t.bg : t.text }]}>{g.name}</Text>
                 </Pressable>
               );
             })}
           </ScrollView>
+          {/* The equipment the picked lift was done with, when there's more than one to choose from. */}
+          {group && group.variants.length > 1 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+              {group.variants.map((l) => {
+                const on = !!lift && liftKey(l) === liftKey(lift);
+                return (
+                  <Pressable
+                    key={liftKey(l)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Chart ${variantName(l.name, l.equipment)}`}
+                    accessibilityState={{ selected: on }}
+                    onPress={() => { tapFeedback(); setPicked(liftKey(l)); }}
+                    style={[styles.variant, on
+                      ? { backgroundColor: tint(t.primary, 0.16), borderColor: t.primary }
+                      : { backgroundColor: 'transparent', borderColor: t.border }]}
+                  >
+                    <Text style={[styles.variantText, { color: on ? t.primary : t.muted }]}>
+                      {l.equipment ? EQUIPMENT[l.equipment].label : 'No equipment'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
           {liftName && trend && (
             <LiftProgress name={liftName} points={trend} unit={unit} emptyText={`Not enough ${liftName} sessions in this range.`} />
           )}
@@ -146,4 +174,6 @@ const styles = StyleSheet.create({
   chips: { gap: 8 },
   chip: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 999 },
   chipText: { fontSize: 14, fontWeight: '800' },
+  variant: { paddingVertical: 5, paddingHorizontal: 12, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth },
+  variantText: { fontSize: 13, fontWeight: '700' },
 });

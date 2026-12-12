@@ -156,3 +156,20 @@ export async function listTrackedLifts(db: Db): Promise<TrackedLift[]> {
      ORDER BY sessions DESC, e.name, we.equipment`,
   );
 }
+
+/** A tracked lift with each equipment it was charted with, most sessions first. */
+export type TrackedLiftGroup = { id: number; name: string; variants: TrackedLift[] };
+
+/**
+ * Puts each lift's variants together, so its equipment can be picked under it. Lifts keep the
+ * order their first variant had (most sessions first), and so do variants within a lift.
+ */
+export function groupTrackedLifts(lifts: readonly TrackedLift[]): TrackedLiftGroup[] {
+  const groups = new Map<number, TrackedLiftGroup>();
+  for (const l of lifts) {
+    const g = groups.get(l.id) ?? { id: l.id, name: l.name, variants: [] };
+    g.variants.push(l);
+    groups.set(l.id, g);
+  }
+  return [...groups.values()];
+}

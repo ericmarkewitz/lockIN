@@ -179,9 +179,30 @@ describe('HistoryScreen', () => {
       const db = await setup();
       await logOn(db, 'Squat', [['2026-10-19', 200, 1], ['2026-11-09', 225, 1]]);
       await renderWithDb(<HistoryScreen />, db);
-      await fireEvent.press(await screen.findByLabelText('Chart Squat · Barbell'));
+      await fireEvent.press(await screen.findByLabelText('Chart Squat'));
       expect(await screen.findByLabelText('Squat · Barbell estimated 1RM, 2 sessions, from 200 to 225 lb')).toBeTruthy();
       expect(screen.getByText('+25 lb since Oct 19')).toBeTruthy();
+    });
+
+    it('keeps the equipment of a lift together, as a choice under it', async () => {
+      const db = await setup(); // barbell bench on 10-26 and 11-02
+      for (const [date, weight] of [['2026-10-12', 50], ['2026-10-19', 55]] as const) {
+        const we = (await ensureWorkout(db, date)).exercises[0];
+        await setWorkoutExerciseEquipment(db, we.id, 'dumbbell');
+        await updateSet(db, we.sets[0].id, { weight, reps: 10, completed: true });
+      }
+      await logOn(db, 'Squat', [['2026-10-05', 200, 1], ['2026-11-09', 225, 1]]);
+      await renderWithDb(<HistoryScreen />, db);
+      await screen.findByLabelText(/^Bench Press · Barbell estimated 1RM/);
+      const chips = () => screen.getAllByLabelText(/^Chart /).map((c) => c.props.accessibilityLabel);
+      expect(chips()).toEqual(['Chart Bench Press', 'Chart Squat', 'Chart Bench Press · Barbell', 'Chart Bench Press · Dumbbell']);
+
+      await fireEvent.press(screen.getByLabelText('Chart Bench Press · Dumbbell'));
+      expect(await screen.findByLabelText(/^Bench Press · Dumbbell estimated 1RM, 2 sessions/)).toBeTruthy();
+
+      await fireEvent.press(screen.getByLabelText('Chart Squat'));
+      expect(await screen.findByLabelText(/^Squat · Barbell estimated 1RM/)).toBeTruthy();
+      expect(chips()).toEqual(['Chart Bench Press', 'Chart Squat']);
     });
 
     it('explains the empty state', async () => {

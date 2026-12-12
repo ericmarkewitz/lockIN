@@ -2,7 +2,7 @@ import { findByName } from '@/test/helpers';
 import { createTestDb } from '@/test/testDb';
 import type { Db } from '@/db/types';
 import { setPlanDay } from '../plan';
-import { getLiftTrend, getLifetimeStats, getVolumeSeries, listTrackedLifts } from '../stats';
+import { getLiftTrend, getLifetimeStats, getVolumeSeries, groupTrackedLifts, listTrackedLifts } from '../stats';
 import { addSet, ensureWorkout, setRestDay, updateSet } from '../workouts';
 
 type Entry = { weight?: number; reps?: number; durationMin?: number; distance?: number; completed?: boolean };
@@ -221,5 +221,18 @@ describe('listTrackedLifts', () => {
       await log(db, d, [{ reps: 8 }], 1);
     }
     expect(await listTrackedLifts(db)).toEqual([]);
+  });
+});
+
+describe('groupTrackedLifts', () => {
+  it('puts every variant of a lift under it, lifts in the order their first variant came', () => {
+    const benchBar = { id: 1, name: 'Bench Press', equipment: 'barbell' as const, sessions: 5 };
+    const squat = { id: 2, name: 'Squat', equipment: 'barbell' as const, sessions: 4 };
+    const benchDb = { id: 1, name: 'Bench Press', equipment: 'dumbbell' as const, sessions: 3 };
+    const benchNone = { id: 1, name: 'Bench Press', equipment: null, sessions: 2 };
+    expect(groupTrackedLifts([benchBar, squat, benchDb, benchNone])).toEqual([
+      { id: 1, name: 'Bench Press', variants: [benchBar, benchDb, benchNone] },
+      { id: 2, name: 'Squat', variants: [squat] },
+    ]);
   });
 });
