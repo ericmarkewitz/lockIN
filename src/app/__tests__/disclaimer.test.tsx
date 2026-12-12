@@ -6,6 +6,7 @@ import { markPlanComplete } from '@/data/plan';
 import { acceptDisclaimer, hasAcceptedDisclaimer } from '@/data/settings';
 import { DbProvider } from '@/db/DbContext';
 import type { Db } from '@/db/types';
+import { appRoutes } from '@/test/routes';
 import { createTestDb } from '@/test/testDb';
 import { ThemeProvider } from '@/theme';
 import { Screens } from '../_layout';
@@ -18,7 +19,7 @@ const ACCEPT = 'I understand';
 
 const renderApp = (db: Db, initialUrl = '/') =>
   renderRouter(
-    {
+    appRoutes({
       _layout: () => (
         <GestureHandlerRootView style={{ flex: 1 }}>
           <DbProvider db={db}>
@@ -34,12 +35,23 @@ const renderApp = (db: Db, initialUrl = '/') =>
       setup: Setup,
       settings: Settings,
       disclaimer: Disclaimer,
-    },
+    }),
     { initialUrl },
   );
 
 const stackRoutes = (r: Awaited<ReturnType<typeof renderApp>>) =>
   r.getRouterState()?.routes[0].state?.routes.map((route) => route.name);
+
+// A route map missing one of the layout's screens makes expo-router warn; keep the map complete.
+let warn: jest.SpyInstance;
+beforeEach(() => {
+  warn = jest.spyOn(console, 'warn');
+});
+afterEach(() => {
+  const layoutWarnings = warn.mock.calls.filter(([msg]) => String(msg).startsWith('[Layout children]'));
+  warn.mockRestore();
+  expect(layoutWarnings).toEqual([]);
+});
 
 describe('first-launch disclaimer', () => {
   it('blocks a fresh install until the disclaimer is accepted', async () => {
