@@ -1,9 +1,9 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react-native';
-import { Keyboard, StyleSheet } from 'react-native';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { AppState, Keyboard, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { setPlanDay } from '@/data/plan';
-import { setRestSeconds, setWeightUnit } from '@/data/settings';
+import { setRestAlerts, setRestSeconds, setWeightUnit } from '@/data/settings';
 import { ensureWorkout, getWorkout, updateSet } from '@/data/workouts';
 import { findByName } from '@/test/helpers';
 import { renderWithDb } from '@/test/render';
@@ -12,6 +12,29 @@ import { WorkoutMode } from '../WorkoutMode';
 
 const mockBack = jest.fn();
 jest.mock('expo-router', () => ({ useRouter: () => ({ back: mockBack }) }));
+
+// The rest alerts' native side: a scheduled notification and an iOS Live Activity.
+const mockSchedule = jest.fn(async (_request: { content: { body: string }; trigger: { date: number } }) => 'rest-note');
+const mockCancel = jest.fn(async (_id: string) => {});
+jest.mock('expo-notifications', () => ({
+  getPermissionsAsync: async () => ({ granted: true, canAskAgain: true }),
+  requestPermissionsAsync: async () => ({ granted: true, canAskAgain: true }),
+  scheduleNotificationAsync: (request: never) => mockSchedule(request),
+  cancelScheduledNotificationAsync: (id: string) => mockCancel(id),
+  setNotificationChannelAsync: async () => null,
+  setNotificationHandler: () => {},
+  SchedulableTriggerInputTypes: { DATE: 'date' },
+  AndroidImportance: { HIGH: 6 },
+}));
+jest.mock('expo', () => ({
+  ...jest.requireActual('expo'),
+  requireOptionalNativeModule: (name: string) => (name === 'ExpoWidgets' ? {} : jest.requireActual('expo').requireOptionalNativeModule(name)),
+}));
+const mockEndActivity = jest.fn(async () => {});
+const mockStartActivity = jest.fn((_props: unknown) => ({ update: async () => {}, end: mockEndActivity }));
+jest.mock('expo-widgets', () => ({
+  createLiveActivity: () => ({ start: (props: unknown) => mockStartActivity(props), getInstances: () => [] }),
+}));
 
 const MON = '2026-11-02';
 
@@ -33,7 +56,7 @@ const open = async (db: Awaited<ReturnType<typeof createTestDb>>) => {
 const sets = async (db: Awaited<ReturnType<typeof createTestDb>>) => (await getWorkout(db, MON))!.exercises.flatMap((e) => e.sets);
 
 describe('WorkoutMode', () => {
-  beforeEach(() => mockBack.mockClear());
+  beforeEach(() => jest.clearAllMocks());
 
   it('opens on the first set with the target reps filled in', async () => {
     const db = await setup();
@@ -273,6 +296,82 @@ describe('WorkoutMode', () => {
       await fireEvent.press(screen.getByLabelText('Skip set 1'));
       await screen.findByText('Set 2 of 2');
       expect(screen.queryByLabelText(/^Rest,/)).toBeNull();
+    });
+  });
+
+  describe('rest alerts', () => {
+    it('schedules a notification for the end of the rest, naming what is next', async () => {
+      const db = await setup();
+      await open(db);
+      const before = Date.now();
+      await fireEvent.press(screen.getByLabelText('Done with set 1'));
+      await screen.findByLabelText('Rest, 1:30 left');
+      await waitFor(() => expect(mockSchedule).toHaveBeenCalledTimes(1));
+      const [request] = mockSchedule.mock.calls[0];
+      expect(request.content.body).toBe('Up next: Bench Press · Set 2 of 2');
+      expect(request.trigger.date).toBeGreaterThanOrEqual(before + 90_000);
+      expect(request.trigger.date).toBeLessThan(before + 100_000);
+    });
+
+    it('cancels the notification and countdown when the rest is skipped', async () => {
+      const db = await setup();
+      await open(db);
+      await fireEvent.press(screen.getByLabelText('Done with set 1'));
+      await waitFor(() => expect(mockSchedule).toHaveBeenCalled());
+      await fireEvent.press(screen.getByLabelText('Skip rest'));
+      await waitFor(() => expect(mockCancel).toHaveBeenCalledWith('rest-note'));
+      expect(mockEndActivity).toHaveBeenCalled();
+    });
+
+    it('moves the notification when time is added', async () => {
+      const db = await setup();
+      await open(db);
+      await fireEvent.press(screen.getByLabelText('Done with set 1'));
+      await waitFor(() => expect(mockSchedule).toHaveBeenCalledTimes(1));
+      await fireEvent.press(screen.getByLabelText('Add 15 seconds'));
+      await waitFor(() => expect(mockSchedule).toHaveBeenCalledTimes(2));
+      expect(mockCancel).toHaveBeenCalledWith('rest-note');
+      expect(mockSchedule.mock.calls[1][0].trigger.date - mockSchedule.mock.calls[0][0].trigger.date).toBeGreaterThanOrEqual(15_000);
+    });
+
+    it('cancels the notification when workout mode is left mid-rest', async () => {
+      const db = await setup();
+      await open(db);
+      await fireEvent.press(screen.getByLabelText('Done with set 1'));
+      await waitFor(() => expect(mockSchedule).toHaveBeenCalled());
+      await screen.unmount();
+      await waitFor(() => expect(mockCancel).toHaveBeenCalledWith('rest-note'));
+    });
+
+    it('starts the countdown when the app comes back, if it could not start in the background', async () => {
+      let onAppState: (state: string) => void = () => {};
+      // jest-expo's AppState is already a mock, so it's swapped in and put back rather than spied on.
+      const original = AppState.addEventListener;
+      AppState.addEventListener = ((_type: string, handler: (state: string) => void) => {
+        onAppState = handler;
+        return { remove: () => {} };
+      }) as typeof AppState.addEventListener;
+      try {
+        mockStartActivity.mockImplementationOnce(() => { throw new Error('Target is not foreground'); });
+        const db = await setup();
+        await open(db);
+        await fireEvent.press(screen.getByLabelText('Done with set 1'));
+        await waitFor(() => expect(mockStartActivity).toHaveBeenCalledTimes(1));
+        await act(async () => onAppState('active'));
+        await waitFor(() => expect(mockStartActivity).toHaveBeenCalledTimes(2));
+      } finally {
+        AppState.addEventListener = original;
+      }
+    });
+
+    it('sends none when rest alerts are turned off', async () => {
+      const db = await setup();
+      await setRestAlerts(db, false);
+      await open(db);
+      await fireEvent.press(screen.getByLabelText('Done with set 1'));
+      await screen.findByLabelText('Rest, 1:30 left');
+      await new Promise((r) => setTimeout(r, 50));
+      expect(mockSchedule).not.toHaveBeenCalled();
     });
   });
 

@@ -60,6 +60,18 @@ export async function setRestSeconds(db: Db, seconds: number): Promise<void> {
   await writeSetting(db, 'rest_seconds', String(seconds));
 }
 
+/**
+ * Whether a rest also alerts outside the app: a notification when it ends and, on iOS, a
+ * countdown on the Lock Screen. On unless turned off.
+ */
+export async function getRestAlerts(db: Db): Promise<boolean> {
+  return (await readSetting(db, 'rest_alerts')) !== 'off';
+}
+
+export async function setRestAlerts(db: Db, on: boolean): Promise<void> {
+  await writeSetting(db, 'rest_alerts', on ? 'on' : 'off');
+}
+
 /** How far back the Stats charts look. The lifetime totals ignore it. */
 export const STATS_RANGES = ['1m', '3m', '6m', '1y', 'all'] as const;
 export type StatsRange = (typeof STATS_RANGES)[number];

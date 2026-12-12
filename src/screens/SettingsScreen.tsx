@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { ScrollView, StyleSheet, Text } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { ThemePicker } from '@/components/ThemePicker';
 import { sym } from '@/components/Icon';
-import { Card, SectionTitle, Segmented } from '@/components/ui';
+import { Card, SectionTitle, Segmented, Toggle } from '@/components/ui';
 import {
-  getRestSeconds, getUnits, REST_OPTIONS, setDistanceUnit, setRestSeconds, setWeightUnit,
+  getRestAlerts, getRestSeconds, getUnits, REST_OPTIONS, setDistanceUnit, setRestAlerts, setRestSeconds, setWeightUnit,
   type Appearance, type DistanceUnit, type WeightUnit,
 } from '@/data/settings';
 import { formatRest } from '@/components/RestTimer';
@@ -17,7 +17,7 @@ export function SettingsScreen() {
   const db = useDb();
   const t = useTheme();
   const theme = useThemeSettings();
-  const { data, reload } = useLoad(async () => ({ ...(await getUnits(db)), rest: await getRestSeconds(db) }), [db]);
+  const { data, reload } = useLoad(async () => ({ ...(await getUnits(db)), rest: await getRestSeconds(db), restAlerts: await getRestAlerts(db) }), [db]);
   const [error, setError] = useState<string | null>(null);
 
   const save = async (write: () => Promise<void>) => {
@@ -73,6 +73,15 @@ export function SettingsScreen() {
         <Text style={[styles.help, { color: t.muted }]}>
           Workout mode counts this down after each set. Add or take away time while it runs.
         </Text>
+        {data && (
+          <View style={styles.row}>
+            <Text style={[styles.rowLabel, { color: t.text }]}>Alert when rest ends</Text>
+            <Toggle label="Alert when rest ends" value={data.restAlerts} onChange={(on) => save(() => setRestAlerts(db, on))} />
+          </View>
+        )}
+        <Text style={[styles.help, { color: t.muted }]}>
+          Sends a notification when the rest is over, even with the app closed. On iPhone the countdown also shows on the Lock Screen and in the Dynamic Island.
+        </Text>
       </Card>
       <Card style={{ gap: 12 }}>
         <SectionTitle title="Theme" icon={sym('paintpalette.fill', 'palette')} />
@@ -97,4 +106,6 @@ export function SettingsScreen() {
 const styles = StyleSheet.create({
   wrap: { padding: 16, gap: 14 },
   help: { fontSize: 14, lineHeight: 20 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  rowLabel: { fontSize: 16, fontWeight: '600', flexShrink: 1 },
 });

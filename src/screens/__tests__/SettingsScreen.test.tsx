@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 
-import { getAppearance, getDistanceUnit, getRestSeconds, getThemeId, getWeightUnit } from '@/data/settings';
+import { getAppearance, getDistanceUnit, getRestAlerts, getRestSeconds, getThemeId, getWeightUnit } from '@/data/settings';
 import { ThemeProvider } from '@/theme';
 import { renderWithDb } from '@/test/render';
 import { createTestDb } from '@/test/testDb';
@@ -80,5 +80,15 @@ describe('SettingsScreen', () => {
     await waitFor(async () => expect(await getRestSeconds(db)).toBe(120));
     await fireEvent.press(screen.getByLabelText('Off'));
     await waitFor(async () => expect(await getRestSeconds(db)).toBe(0));
+  });
+
+  it('turns the alert when a rest ends off and on', async () => {
+    const db = await createTestDb();
+    await renderWithDb(<SettingsScreen />, db);
+    const toggle = await screen.findByLabelText('Alert when rest ends');
+    expect(toggle.props.value).toBe(true);
+    await fireEvent(toggle, 'valueChange', false);
+    await waitFor(async () => expect(await getRestAlerts(db)).toBe(false));
+    await waitFor(() => expect(screen.getByLabelText('Alert when rest ends').props.value).toBe(false));
   });
 });
