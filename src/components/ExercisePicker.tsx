@@ -353,7 +353,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, height: 44,
     borderRadius: 12, borderWidth: StyleSheet.hairlineWidth,
   },
-  searchInput: { flex: 1, fontSize: 16, paddingVertical: 0 },
+  searchInput: { flex: 1, fontSize: 16, letterSpacing: 0.1, paddingVertical: 0 },
   catTrack: { flexDirection: 'row', padding: 4, gap: 4, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth },
   catTab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 9, borderRadius: 12 },
   catLabel: { fontSize: 12, fontWeight: '700' },
