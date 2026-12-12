@@ -2,16 +2,19 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { AskEquipment, needsEquipment } from '@/components/AskEquipment';
 import { ChangeRecords } from '@/components/ChangeRecords';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { DayHero } from '@/components/day/DayHero';
 import { DragHandle } from '@/components/DragHandle';
+import { EquipmentSheet } from '@/components/EquipmentSheet';
 import { ExercisePicker } from '@/components/ExercisePicker';
 import { ExerciseMotionFor } from '@/components/motion/ExerciseMotion';
 import { Icon, sym } from '@/components/Icon';
 import { SetHeader, SetRow } from '@/components/SetRow';
 import { SwapDaySheet } from '@/components/SwapDaySheet';
 import { AddButton, Toggle, useRaised } from '@/components/ui';
+import { EQUIPMENT, type EquipmentId } from '@/data/equipment';
 import type { Exercise, WorkoutExercise } from '@/data/types';
 import {
   addExerciseToWorkout, addSet, loadDay, removeExerciseFromWorkout, removeSet, reorderWorkoutExercises,
@@ -53,9 +56,15 @@ export function WorkoutView({ date, onDragChange, edgeScroll }: Props) {
     focusedBefore.current = true;
   }, [reload]));
   const [picking, setPicking] = useState(false);
+  /** A lift picked to add, waiting on what equipment it's done with. */
+  const [choosing, setChoosing] = useState<Exercise | null>(null);
   const [swapping, setSwapping] = useState(false);
   /** The exercise whose fields are being changed for this day. */
   const [changing, setChanging] = useState<WorkoutExercise | null>(null);
+  /** A lift with no equipment recorded, being asked what it's done with. */
+  const [askingEquipment, setAskingEquipment] = useState<WorkoutExercise | null>(null);
+  /** Lifts already asked on logging a set, so a put-off question isn't asked again. */
+  const askedEquipment = useRef(new Set<number>());
   const [removal, setRemoval] = useState<{ title: string; message: string; remove: () => Promise<void> } | null>(null);
   /** A new order shown straight away, while it is saved. */
   const [pendingOrder, setPendingOrder] = useState<number[] | null>(null);
@@ -135,9 +144,16 @@ export function WorkoutView({ date, onDragChange, edgeScroll }: Props) {
     return 0;
   };
 
-  const addEx = async (e: Exercise) => {
+  const addEx = async (e: Exercise, equipment?: EquipmentId | null) => {
     setPicking(false);
-    await act(() => addExerciseToWorkout(db, workout.id, e.id, defaultTargets(e)));
+    setChoosing(null);
+    await act(() => addExerciseToWorkout(db, workout.id, e.id, defaultTargets(e), equipment));
+  };
+  /** A lift with equipment to pick asks for it first. */
+  const pickEx = (e: Exercise) => {
+    if (!e.equipmentChoices.length) return addEx(e);
+    setPicking(false);
+    setChoosing(e);
   };
 
   const progress = { done: exercises.filter(isFinished).length, total: exercises.length };
@@ -234,8 +250,19 @@ export function WorkoutView({ date, onDragChange, edgeScroll }: Props) {
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.exName, { color: t.text }]}>{ex.exerciseName}</Text>
                     <Text style={{ color: t.muted, fontSize: 13 }}>
-                      {[ex.categoryName, ex.subcategory, ...formatTargets(ex, units)].filter(Boolean).join(' · ')}
+                      {[ex.categoryName, ex.subcategory, ex.equipment && EQUIPMENT[ex.equipment].label, ...formatTargets(ex, units)].filter(Boolean).join(' · ')}
                     </Text>
+                    {needsEquipment(ex) && (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Pick the equipment for ${ex.exerciseName}`}
+                        onPress={() => setAskingEquipment(ex)}
+                        hitSlop={6}
+                        style={({ pressed }) => [styles.pickEquipment, { backgroundColor: tint(t.primary, 0.12), opacity: pressed ? 0.6 : 1 }]}
+                      >
+                        <Text style={{ color: t.primary, fontSize: 12, fontWeight: '700' }}>Which equipment?</Text>
+                      </Pressable>
+                    )}
                   </View>
                   {isStrength && (
                     <View style={[styles.count, { backgroundColor: tint(finished ? t.success : t.primary, 0.14) }]}>
@@ -261,11 +288,11 @@ export function WorkoutView({ date, onDragChange, edgeScroll }: Props) {
                     <Icon name={sym('trash', 'delete')} size={16} color={t.muted} fallback="✕" />
                   </Pressable>
                 </View>
-                {last[ex.exerciseId] && (
+                {last[ex.id] && (
                   <View style={[styles.last, { backgroundColor: t.surface }]}>
                     <Icon name={sym('clock.arrow.circlepath', 'history')} size={12} color={t.muted} fallback="↺" />
                     <Text style={{ color: t.muted, fontSize: 12, flexShrink: 1 }}>
-                      {`Last (${last[ex.exerciseId]!.date}): ${formatSets(last[ex.exerciseId]!.sets, ex.fields, units)}`}
+                      {`Last (${last[ex.id]!.date}): ${formatSets(last[ex.id]!.sets, ex.fields, units)}`}
                     </Text>
                   </View>
                 )}
@@ -280,7 +307,14 @@ export function WorkoutView({ date, onDragChange, edgeScroll }: Props) {
                     targetDurationMin={ex.targetDurationMin}
                     unit={units.weight}
                     distanceUnit={units.distance}
-                    onChange={(patch: SetPatch) => act(() => updateSet(db, x.id, patch))}
+                    onChange={async (patch: SetPatch) => {
+                      await act(() => updateSet(db, x.id, patch));
+                      // Logging a lift with no equipment recorded asks what it's done with, once.
+                      if (needsEquipment(ex) && !askedEquipment.current.has(ex.id)) {
+                        askedEquipment.current.add(ex.id);
+                        setAskingEquipment(ex);
+                      }
+                    }}
                     exerciseName={ex.exerciseName}
                     // A cardio, yoga or mobility entry goes with its exercise; only extras from before can go alone.
                     onRemove={!isStrength && x.setNumber === 1 ? undefined : () => {
@@ -315,8 +349,19 @@ export function WorkoutView({ date, onDragChange, edgeScroll }: Props) {
         </>
       )}
       {swapping && <SwapDaySheet date={date} onClose={() => setSwapping(false)} onSwapped={() => { setSwapping(false); reload(); }} />}
+      {askingEquipment && <AskEquipment exercise={askingEquipment} onDone={() => { setAskingEquipment(null); reload(); }} />}
       {changing && <ChangeRecords exercise={changing} onDone={() => { setChanging(null); reload(); }} />}
-      <ExercisePicker visible={picking} onClose={() => setPicking(false)} onPick={addEx} onEdited={reload} onRemoved={reload} />
+      <ExercisePicker visible={picking} onClose={() => setPicking(false)} onPick={pickEx} onEdited={reload} onRemoved={reload} />
+      {choosing && (
+        <EquipmentSheet
+          exerciseName={choosing.name}
+          choices={choosing.equipmentChoices}
+          initial={choosing.equipment}
+          confirmA11yLabel={`Add ${choosing.name} to the workout`}
+          onConfirm={(equipment) => addEx(choosing, equipment)}
+          onClose={() => setChoosing(null)}
+        />
+      )}
       {removal && (
         <ConfirmDialog
           title={removal.title}
@@ -347,6 +392,7 @@ const styles = StyleSheet.create({
   count: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
   countText: { fontSize: 13, fontWeight: '900', fontVariant: ['tabular-nums'] },
   trash: { padding: 4 },
+  pickEquipment: { alignSelf: 'flex-start', marginTop: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
   last: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
   notesCard: { borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, padding: 14, gap: 6 },
   notesHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },

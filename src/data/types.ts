@@ -1,3 +1,4 @@
+import type { EquipmentId } from './equipment';
 import type { FieldId } from './fields';
 import type { DistanceUnit, WeightUnit } from './settings';
 
@@ -20,6 +21,10 @@ export type Exercise = {
    * an obvious default, until the user sets one.
    */
   asksWhatToRecord: boolean;
+  /** The equipment it's done with by default; null for none (a custom lift until one is picked). */
+  equipment: EquipmentId | null;
+  /** The equipment it can be done with, default first for a built-in; empty when there's nothing to pick. */
+  equipmentChoices: EquipmentId[];
 };
 
 export type Category = {
@@ -44,9 +49,11 @@ export type PlanItemInput = Targets & {
   exerciseId: number;
   /** What this item records; left out or null, the exercise's default. */
   fields?: readonly FieldId[] | null;
+  /** The equipment it's done with; left out or null, the exercise's default. */
+  equipment?: EquipmentId | null;
 };
 
-export type PlanItem = Omit<PlanItemInput, 'fields'> & {
+export type PlanItem = Omit<PlanItemInput, 'fields' | 'equipment'> & {
   id: number;
   position: number;
   exerciseName: string;
@@ -57,6 +64,11 @@ export type PlanItem = Omit<PlanItemInput, 'fields'> & {
   fields: FieldId[];
   /** What was picked for this item; null follows the exercise's default. */
   ownFields: FieldId[] | null;
+  /** The equipment it's done with: its own pick, else the exercise's default. */
+  equipment: EquipmentId | null;
+  /** The equipment picked for this item; null follows the exercise's default. */
+  ownEquipment: EquipmentId | null;
+  equipmentChoices: EquipmentId[];
 };
 
 export type PlanDay = { weekday: number; isRest: boolean; items: PlanItem[] };
@@ -102,6 +114,14 @@ export type WorkoutExercise = {
   fields: FieldId[];
   /** What the exercise records by default, to tell whether this day's differs. */
   defaultFields: FieldId[];
+  /**
+   * The equipment it was done with on this day. Null when none was recorded (logged before
+   * equipment was, or a custom lift with no default): those sets are only compared with each other.
+   */
+  equipment: EquipmentId | null;
+  /** The exercise's default equipment, to tell whether this day's differs. */
+  defaultEquipment: EquipmentId | null;
+  equipmentChoices: EquipmentId[];
   hasLoggedSets: boolean;
   /** Added by the user rather than seeded with the app. */
   isCustom: boolean;

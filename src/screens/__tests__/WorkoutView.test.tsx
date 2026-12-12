@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-
 import { setDistanceUnit, setWeightUnit } from '@/data/settings';
 import { setPlanDay } from '@/data/plan';
 import { addExercise, findExercise, listCategoriesWithExercises } from '@/data/exercises';
-import { addExerciseToWorkout, getWorkout, setRestDay, updateSet, ensureWorkout } from '@/data/workouts';
+import { addExerciseToWorkout, getWorkout, setRestDay, setWorkoutExerciseEquipment, updateSet, ensureWorkout } from '@/data/workouts';
 import { findByName } from '@/test/helpers';
 import { renderWithDb } from '@/test/render';
 import { createTestDb } from '@/test/testDb';
@@ -108,11 +108,11 @@ describe('WorkoutView', () => {
     expect(screen.getByLabelText('Weight for set 2')).toBeTruthy();
   });
 
-  it('shows the muscle group of a lift next to its category', async () => {
+  it('shows the muscle group and equipment of a lift next to its category', async () => {
     const db = await setup();
     await renderWithDb(<WorkoutView date={MON} />, db);
-    expect(await screen.findByText('Lifts · Chest · 2×10')).toBeTruthy();
-    expect(screen.getByText('Lifts · Legs · 1×5')).toBeTruthy();
+    expect(await screen.findByText('Lifts · Chest · Barbell · 2×10')).toBeTruthy();
+    expect(screen.getByText('Lifts · Legs · Barbell · 1×5')).toBeTruthy();
   });
 
   it('shows the stick figure for built-in exercises', async () => {
@@ -385,6 +385,33 @@ describe('WorkoutView', () => {
     expect((await getWorkout(db, MON))!.exercises.map((e) => e.exerciseName)).toContain('Hiking');
   });
 
+  describe('adding a lift from the picker', () => {
+    async function pickSquat() {
+      const db = await setup();
+      await renderWithDb(<WorkoutView date={MON} />, db);
+      await fireEvent.press(await screen.findByLabelText('Add exercise'));
+      await fireEvent.press(await screen.findByLabelText('Add Squat'));
+      return db;
+    }
+
+    it('asks what equipment it is done with, starting on its default', async () => {
+      const db = await pickSquat();
+      expect(await screen.findByText('Equipment')).toBeTruthy();
+      expect(screen.getByLabelText('Equipment Barbell').props.accessibilityState).toMatchObject({ selected: true });
+      await fireEvent.press(screen.getByLabelText('Equipment Smith machine'));
+      await fireEvent.press(screen.getByLabelText('Add Squat to the workout'));
+      expect(await screen.findByText(/^Lifts · Legs · Smith machine/)).toBeTruthy();
+      expect((await getWorkout(db, MON))!.exercises.map((e) => [e.exerciseName, e.equipment]).at(-1)).toEqual(['Squat', 'smith']);
+    });
+
+    it('adds nothing when cancelled', async () => {
+      const db = await pickSquat();
+      await fireEvent.press(await screen.findByText('Cancel'));
+      await waitFor(() => expect(screen.queryByText('Equipment')).toBeNull());
+      expect((await getWorkout(db, MON))!.exercises).toHaveLength(2);
+    });
+  });
+
   it('shows a custom exercise by its new name after it is edited from the picker', async () => {
     const db = await setup();
     const lifts = (await listCategoriesWithExercises(db)).find((c) => c.name === 'Lifts')!;
@@ -596,6 +623,78 @@ describe('WorkoutView', () => {
       await fireEvent.press(screen.getByText('Cancel'));
       expect(screen.getByLabelText('Walking distance')).toBeTruthy();
       expect((await getWorkout(db, MON))!.exercises[0].fields).toEqual(['duration', 'distance', 'steps']);
+    });
+  });
+
+  describe('a lift with no equipment recorded', () => {
+    async function unrecorded() {
+      const db = await setup();
+      const w = await ensureWorkout(db, MON);
+      await setWorkoutExerciseEquipment(db, w.exercises[0].id, null);
+      await renderWithDb(<WorkoutView date={MON} />, db);
+      await screen.findByText('Lifts · Chest · 2×10');
+      return db;
+    }
+
+    it('offers to pick its equipment from the card', async () => {
+      const db = await unrecorded();
+      await fireEvent.press(screen.getByLabelText('Pick the equipment for Bench Press'));
+      await fireEvent.press(await screen.findByLabelText('Equipment Smith machine'));
+      await fireEvent.press(screen.getByLabelText('Save equipment'));
+      expect(await screen.findByText('Lifts · Chest · Smith machine · 2×10')).toBeTruthy();
+      expect(screen.queryByLabelText('Pick the equipment for Bench Press')).toBeNull();
+      expect((await getWorkout(db, MON))!.exercises[0].equipment).toBe('smith');
+    });
+
+    it('asks once a set of it is logged', async () => {
+      await unrecorded();
+      const bench = () => within(screen.getByTestId('exercise-Bench Press'));
+      await fireEvent.press(bench().getByLabelText('Mark set 1 done'));
+      expect(await screen.findByText('What are you using?')).toBeTruthy();
+      await fireEvent.press(screen.getByText('Not now'));
+      await waitFor(() => expect(screen.queryByText('What are you using?')).toBeNull());
+      await fireEvent.press(bench().getByLabelText('Mark set 2 done'));
+      await waitFor(() => expect(bench().getByLabelText('Mark set 2 not done')).toBeTruthy());
+      expect(screen.queryByText('What are you using?')).toBeNull();
+    });
+  });
+
+  describe('changing the equipment of a lift', () => {
+    async function switchBenchToDumbbells() {
+      const db = await setup();
+      const prev = await ensureWorkout(db, '2026-10-26');
+      await updateSet(db, prev.exercises[0].sets[0].id, { weight: 135, reps: 10, completed: true });
+      await renderWithDb(<WorkoutView date={MON} />, db);
+      expect(await screen.findByText('Last (2026-10-26): 135×10')).toBeTruthy();
+      await fireEvent.press(screen.getByLabelText('Change what Bench Press records'));
+      expect(screen.getByLabelText('Equipment Barbell').props.accessibilityState).toMatchObject({ selected: true });
+      await fireEvent.press(screen.getByLabelText('Equipment Dumbbell'));
+      await fireEvent.press(screen.getByLabelText('Save Bench Press'));
+      return db;
+    }
+
+    it("changes it for the day, and stops comparing with last time's barbell sets", async () => {
+      const db = await switchBenchToDumbbells();
+      expect(await screen.findByText('Make this the default for Bench Press?')).toBeTruthy();
+      await fireEvent.press(screen.getByText('Just this workout'));
+      expect(await screen.findByText('Lifts · Chest · Dumbbell · 2×10')).toBeTruthy();
+      expect(screen.queryByText(/^Last \(/)).toBeNull();
+      expect((await getWorkout(db, MON))!.exercises[0].equipment).toBe('dumbbell');
+      expect((await findExercise(db, await findByName(db, 'Bench Press')))!.equipment).toBe('barbell');
+    });
+
+    it('can make it the default for the exercise', async () => {
+      const db = await switchBenchToDumbbells();
+      await fireEvent.press(await screen.findByText('Make default'));
+      await waitFor(async () => expect((await findExercise(db, await findByName(db, 'Bench Press')))!.equipment).toBe('dumbbell'));
+    });
+
+    it('offers no equipment for an exercise without any to pick', async () => {
+      const db = await createTestDb();
+      await setPlanDay(db, 1, { isRest: false, items: [{ exerciseId: await findByName(db, 'Walking') }] });
+      await renderWithDb(<WorkoutView date={MON} />, db);
+      await fireEvent.press(await screen.findByLabelText('Change what Walking records'));
+      expect(screen.queryByText('Equipment')).toBeNull();
     });
   });
 

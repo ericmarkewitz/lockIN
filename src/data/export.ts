@@ -1,5 +1,6 @@
 import type { Db } from '@/db/types';
 import { parseDateKey } from '@/lib/dates';
+import { EQUIPMENT, isEquipmentId } from './equipment';
 import { FIELDS, fieldFor, resolveFields } from './fields';
 import { LOGGED_SET } from './logged';
 import { getUnits } from './settings';
@@ -9,7 +10,7 @@ import type { CategoryKind } from './types';
 import { toCsv, type CsvColumn } from './csv';
 
 export type ExportFieldKey =
-  | 'date' | 'weekday' | 'category' | 'subcategory' | 'exercise' | 'set' | 'reps' | 'weight'
+  | 'date' | 'weekday' | 'category' | 'subcategory' | 'exercise' | 'equipment' | 'set' | 'reps' | 'weight'
   | 'duration_min' | 'distance' | 'elevation' | 'count' | 'count_of' | 'score' | 'difficulty' | 'completed' | 'notes';
 
 /**
@@ -22,6 +23,7 @@ export const EXPORT_FIELDS: { key: ExportFieldKey; header: string; label: string
   { key: 'category', header: 'Category', label: 'Category' },
   { key: 'subcategory', header: 'Subcategory', label: 'Subcategory' },
   { key: 'exercise', header: 'Exercise', label: 'Exercise' },
+  { key: 'equipment', header: 'Equipment', label: 'Equipment' },
   { key: 'set', header: 'Set', label: 'Set number' },
   { key: 'reps', header: 'Reps', label: 'Reps' },
   { key: 'weight', header: 'Weight', label: 'Weight' },
@@ -52,6 +54,7 @@ type Row = {
   weight: number | null; duration_min: number | null; distance: number | null; completed: number; notes: string | null;
   elevation: number | null; count: number | null; score: number | null; difficulty: number | null;
   fields: string | null; exercise_fields: string | null; builtin_fields: string | null; kind: CategoryKind;
+  equipment: string | null;
 };
 
 /** What a set's count is of ("steps"), from what its day recorded; blank with no count. */
@@ -83,7 +86,7 @@ export async function buildExport(
   const data = await db.getAllAsync<Row>(
     `SELECT w.date, c.name AS category, e.subcategory, e.name AS exercise, s.set_number, s.reps, s.weight,
             s.duration_min, s.distance, s.elevation, s.count, s.score, s.difficulty, s.completed, w.notes,
-            we.fields, e.fields AS exercise_fields, e.builtin_fields, c.kind
+            we.fields, e.fields AS exercise_fields, e.builtin_fields, c.kind, we.equipment
      FROM sets s
      JOIN workout_exercises we ON we.id = s.workout_exercise_id
      JOIN workouts w ON w.id = we.workout_id
@@ -101,6 +104,7 @@ export async function buildExport(
     category: r.category,
     subcategory: r.subcategory,
     exercise: r.exercise,
+    equipment: isEquipmentId(r.equipment) ? EQUIPMENT[r.equipment].label : null,
     set: r.set_number,
     reps: r.reps,
     weight: toDisplayWeight(r.weight, units.weight),

@@ -1,5 +1,6 @@
 import { CATALOG, type CatalogCategory, type LiftSubcategory } from '@/data/catalog';
 import { LIFT_SUBCATEGORIES, SUBCATEGORIES } from '@/data/exercises';
+import type { EquipmentId } from '@/data/equipment';
 import { normalizeFields, type FieldId } from '@/data/fields';
 import { createTestDb } from '@/test/testDb';
 import { syncCatalog } from '../catalog';
@@ -103,6 +104,34 @@ describe('CATALOG', () => {
     expect(CATALOG[0].exercises.find((e) => e.name === 'Farmer Carry')).toMatchObject({ subcategory: 'Core', also: ['Arms'] });
     expect(CATALOG[0].exercises.find((e) => e.name === 'Push-up')).toMatchObject({ subcategory: 'Chest', also: ['Arms'] });
     expect(CATALOG[0].exercises.find((e) => e.name === 'Crunch')?.also).toBeUndefined();
+  });
+
+  it('only offers equipment for lifts, each listed once', () => {
+    for (const c of CATALOG) {
+      for (const e of c.exercises) {
+        if (!e.equipment) continue;
+        expect(c.kind).toBe('strength');
+        expect(e.equipment.length).toBeGreaterThan(1);
+        expect(new Set(e.equipment).size).toBe(e.equipment.length);
+      }
+    }
+  });
+
+  it.each([
+    ['Bench Press', 'barbell'], ['Bicep Curl', 'dumbbell'], ['Pull-up', 'bodyweight'], ['Deadlift', 'barbell'],
+  ])('defaults %s to %s', (name, first) => {
+    expect(CATALOG[0].exercises.find((e) => e.name === name)!.equipment![0]).toBe(first);
+  });
+
+  it.each(['Farmer Carry', 'Goblet Squat'])('offers a plate for %s', (name) => {
+    expect(CATALOG[0].exercises.find((e) => e.name === name)!.equipment).toContain('plate');
+  });
+
+  it.each([
+    'Chest Press', 'Lat Pulldown', 'Seated Cable Row', 'Tricep Pushdown', 'Face Pull', 'Pallof Press', 'Hack Squat',
+    'Back Extension', 'Glute Bridge', 'Russian Twist', 'Step-up', 'Hammer Curl', 'Standing Calf Raise',
+  ])('offers no equipment for %s, which is almost always done one way', (name) => {
+    expect(CATALOG[0].exercises.find((e) => e.name === name)!.equipment).toBeUndefined();
   });
 
   it('files a deadlift under legs as well as back', () => {
@@ -236,6 +265,30 @@ describe('syncCatalog', () => {
         ...c, exercises: c.exercises.map((e) => (e.name === 'Rucking' ? { ...e, fields: ['duration', 'distance', 'elevation'] as FieldId[] } : e)),
       })));
       expect(await fieldsOf(db, 'rucking')).toBe('duration');
+    });
+  });
+
+  describe('equipment', () => {
+    const equipmentOf = async (db: Db, name: string) =>
+      (await db.getFirstAsync<{ builtin_equipment: string | null }>('SELECT builtin_equipment FROM exercises WHERE name = ?', [name]))!.builtin_equipment;
+    const withEquipment = (name: string, equipment: EquipmentId[] | undefined): CatalogCategory[] =>
+      CATALOG.map((c) => ({ ...c, exercises: c.exercises.map((e) => (e.name === name ? { ...e, equipment } : e)) }));
+
+    it("stores each built-in lift's equipment, default first, and none for the rest", async () => {
+      const db = await createTestDb();
+      expect(await equipmentOf(db, 'Bench Press')).toMatch(/^barbell,dumbbell/);
+      expect(await equipmentOf(db, 'Push-up')).toBeNull();
+      expect(await equipmentOf(db, 'Running')).toBeNull();
+    });
+
+    it('follows the catalog when it changes, leaving the default the user chose alone', async () => {
+      const db = await createTestDb();
+      await db.runAsync("UPDATE exercises SET equipment = 'dumbbell' WHERE name = 'Bench Press'");
+      await syncCatalog(db, withEquipment('Bench Press', ['dumbbell', 'machine']));
+      expect(await equipmentOf(db, 'Bench Press')).toBe('dumbbell,machine');
+      expect(await db.getFirstAsync("SELECT equipment FROM exercises WHERE name = 'Bench Press'")).toEqual({ equipment: 'dumbbell' });
+      await syncCatalog(db, withEquipment('Bench Press', undefined));
+      expect(await equipmentOf(db, 'Bench Press')).toBeNull();
     });
   });
 

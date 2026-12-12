@@ -4,7 +4,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { setPlanDay } from '@/data/plan';
 import { setRestAlerts, setRestSeconds, setWeightUnit } from '@/data/settings';
-import { ensureWorkout, getWorkout, updateSet } from '@/data/workouts';
+import { ensureWorkout, getWorkout, setWorkoutExerciseEquipment, updateSet } from '@/data/workouts';
 import { findByName } from '@/test/helpers';
 import { renderWithDb } from '@/test/render';
 import { createTestDb } from '@/test/testDb';
@@ -201,6 +201,56 @@ describe('WorkoutMode', () => {
     await open(db);
     expect(screen.getByLabelText('Weight').props.value).toBe('125');
     expect(screen.getByText('Last time: 125×10')).toBeTruthy();
+  });
+
+  it('names the equipment, and only suggests from last time with the same equipment', async () => {
+    const db = await setup();
+    const prev = await ensureWorkout(db, '2026-10-26');
+    await setWorkoutExerciseEquipment(db, prev.exercises[0].id, 'dumbbell');
+    await updateSet(db, prev.exercises[0].sets[0].id, { weight: 50, reps: 10, completed: true });
+    await open(db);
+    expect(screen.getByText('Lifts · Chest · Barbell')).toBeTruthy();
+    expect(screen.getByLabelText('Weight').props.value).toBe('');
+    expect(screen.queryByText(/^Last time/)).toBeNull();
+  });
+
+  describe('a lift with no equipment recorded', () => {
+    /** Bench Press logged last week and planned today, both from before equipment was recorded. */
+    async function unrecorded() {
+      const db = await setup();
+      const prev = await ensureWorkout(db, '2026-10-26');
+      await setWorkoutExerciseEquipment(db, prev.exercises[0].id, null);
+      await updateSet(db, prev.exercises[0].sets[0].id, { weight: 135, reps: 10, completed: true });
+      const today = await ensureWorkout(db, MON);
+      await setWorkoutExerciseEquipment(db, today.exercises[0].id, null);
+      await setRestSeconds(db, 0);
+      await open(db);
+      return db;
+    }
+
+    it('asks what you are using, and ties the earlier sessions to it too', async () => {
+      const db = await unrecorded();
+      expect(await screen.findByText('What are you using?')).toBeTruthy();
+      expect(screen.getByText(/Your 1 earlier Bench Press session with no equipment will be set to it too/)).toBeTruthy();
+      expect(screen.getByLabelText('Save equipment').props.accessibilityState).toMatchObject({ disabled: true });
+      await fireEvent.press(screen.getByLabelText('Equipment Dumbbell'));
+      await fireEvent.press(screen.getByLabelText('Save equipment'));
+      expect(await screen.findByText('Lifts · Chest · Dumbbell')).toBeTruthy();
+      expect(screen.queryByText('What are you using?')).toBeNull();
+      expect(screen.getByText('Last time: 135×10')).toBeTruthy();
+      expect((await getWorkout(db, '2026-10-26'))!.exercises[0].equipment).toBe('dumbbell');
+      expect((await getWorkout(db, MON))!.exercises[0].equipment).toBe('dumbbell');
+    });
+
+    it('lets you log without picking, and stops asking for that lift', async () => {
+      const db = await unrecorded();
+      await fireEvent.press(await screen.findByText('Not now'));
+      await waitFor(() => expect(screen.queryByText('What are you using?')).toBeNull());
+      await fireEvent.press(screen.getByLabelText('Done with set 1'));
+      expect(await screen.findByText('Set 2 of 2')).toBeTruthy();
+      expect(screen.queryByText('What are you using?')).toBeNull();
+      expect((await getWorkout(db, MON))!.exercises[0].equipment).toBeNull();
+    });
   });
 
   it('skips a set without logging it', async () => {

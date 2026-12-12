@@ -1,4 +1,5 @@
 import { CATALOG, type CatalogCategory } from '@/data/catalog';
+import { serializeEquipment } from '@/data/equipment';
 import { serializeFields } from '@/data/fields';
 import type { Db } from './types';
 
@@ -9,7 +10,9 @@ import type { Db } from './types';
  * built-in's extra muscle groups (`also`) are never given to a custom exercise.
  *
  * A built-in's `builtin_fields` always follow the catalog (null for its category's default). The
- * default the user picked (`fields`) is theirs and left alone. So does whether it asks what to record (`builtin_asks`). Logged values stay put either way.
+ * default the user picked (`fields`) is theirs and left alone. So do whether it asks what to record
+ * (`builtin_asks`) and the equipment it offers (`builtin_equipment`, default first); the default
+ * equipment the user picked (`equipment`) is left alone too. Logged values stay put either way.
  */
 export async function syncCatalog(db: Db, catalog: CatalogCategory[] = CATALOG): Promise<void> {
   await db.withTransactionAsync(async () => {
@@ -27,6 +30,11 @@ export async function syncCatalog(db: Db, catalog: CatalogCategory[] = CATALOG):
         await db.runAsync(
           'UPDATE exercises SET builtin_fields = ? WHERE category_id = ? AND name = ? AND is_custom = 0 AND builtin_fields IS NOT ?',
           [fields, row!.id, ex.name, fields],
+        );
+        const equipment = ex.equipment ? serializeEquipment(ex.equipment) : null;
+        await db.runAsync(
+          'UPDATE exercises SET builtin_equipment = ? WHERE category_id = ? AND name = ? AND is_custom = 0 AND builtin_equipment IS NOT ?',
+          [equipment, row!.id, ex.name, equipment],
         );
         const asks = ex.asks ? 1 : 0;
         await db.runAsync(

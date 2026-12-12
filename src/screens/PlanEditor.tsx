@@ -10,12 +10,14 @@ import { DragHandle } from '@/components/DragHandle';
 import { DayBadge } from '@/components/plan/DayBadge';
 import { WeekHero } from '@/components/plan/WeekHero';
 import { ExercisePicker } from '@/components/ExercisePicker';
+import { EquipmentSheet } from '@/components/EquipmentSheet';
 import { RecordSheet } from '@/components/RecordSheet';
 import { UnitPill } from '@/components/UnitPill';
 import { KeyboardAvoider, keyboardScrollProps } from '@/components/KeyboardAvoider';
 import { DurationButton } from '@/components/DurationButton';
 import { WheelButton } from '@/components/WheelSheet';
 import { getPlan, markPlanComplete, setPlanDay } from '@/data/plan';
+import { EQUIPMENT, type EquipmentId } from '@/data/equipment';
 import { FIELDS, fieldFor, type FieldId } from '@/data/fields';
 import { getDistanceUnit, type DistanceUnit } from '@/data/settings';
 import { defaultTargets, fieldUnit, fromDisplayField, toDisplayField } from '@/lib/fields';
@@ -35,6 +37,8 @@ type Draft = {
   key: string; exerciseId: number; name: string; kind: CategoryKind; isCustom: boolean;
   /** What it records; `ownFields` is what was picked for it, null following the exercise's default. */
   fields: FieldId[]; ownFields: FieldId[] | null;
+  /** What it's done with; `ownEquipment` is what was picked for it, null following the exercise's default. */
+  equipment: EquipmentId | null; ownEquipment: EquipmentId | null; equipmentChoices: EquipmentId[];
   sets: string; reps: string; duration: string;
   /** Typed in `distanceUnit`. `savedDistance` is the stored miles, kept exactly if the text is left alone. */
   distance: string; distanceUnit: DistanceUnit; savedDistance: number | null;
@@ -80,6 +84,8 @@ export function PlanEditor({ onSaved, onCancel }: { onSaved: () => void; onCance
   const [pickerFor, setPickerFor] = useState<number | null>(null);
   /** An exercise picked for a day, waiting on what it should record. */
   const [adding, setAdding] = useState<{ weekday: number; exercise: Exercise } | null>(null);
+  /** A lift picked for a day, waiting on what equipment it's done with. */
+  const [choosing, setChoosing] = useState<{ weekday: number; exercise: Exercise } | null>(null);
   /** A plan item whose fields are being changed. */
   const [changing, setChanging] = useState<{ weekday: number; idx: number } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -111,6 +117,7 @@ export function PlanEditor({ onSaved, onCancel }: { onSaved: () => void; onCance
             items: d.items.map((i) => ({
               key: newKey(), exerciseId: i.exerciseId, name: i.exerciseName, kind: i.categoryKind, isCustom: i.isCustom,
               fields: i.fields, ownFields: i.ownFields,
+              equipment: i.equipment, ownEquipment: i.ownEquipment, equipmentChoices: i.equipmentChoices,
               sets: txt(i.targetSets), reps: txt(i.targetReps), duration: txt(i.targetDurationMin),
               distance: txt(toDisplayField(distanceField(i.fields) ?? 'distance', i.targetDistance ?? null, { weight: 'lb', distance: unit })),
               distanceUnit: unit, savedDistance: i.targetDistance ?? null, count: txt(i.targetCount),
@@ -188,27 +195,35 @@ export function PlanEditor({ onSaved, onCancel }: { onSaved: () => void; onCance
     return 0;
   };
 
-  /** Adds `e` to a day, recording `fields` if they were picked for it, else the exercise's default. */
-  const addExercise = (weekday: number, e: Exercise, picked: FieldId[] | null) => {
+  /**
+   * Adds `e` to a day, recording `fields` and done with `equipment` if they were picked for it, else
+   * the exercise's defaults.
+   */
+  const addExercise = (weekday: number, e: Exercise, picked: FieldId[] | null, equipment: EquipmentId | null = null) => {
     const fields = picked ?? e.fields;
+    const ownEquipment = equipment === e.equipment ? null : equipment;
     const targets = defaultTargets({ categoryKind: e.categoryKind, fields });
     patchDay(weekday, (d) => ({
       ...d,
       isRest: false,
       items: [...d.items, {
         key: newKey(), exerciseId: e.id, name: e.name, kind: e.categoryKind, isCustom: e.isCustom, fields, ownFields: picked,
+        equipment: ownEquipment ?? e.equipment, ownEquipment, equipmentChoices: e.equipmentChoices,
         sets: txt(targets.targetSets), reps: txt(targets.targetReps), duration: '',
         distance: '', distanceUnit, savedDistance: null, count: '',
       }],
     }));
     setAdding(null);
+    setChoosing(null);
   };
 
   // Keep unsaved days in step with exercises edited or removed in the picker.
   const patchItems = (fn: (items: Draft[]) => Draft[]) =>
     setDays((ds) => ds && ds.map((d) => ({ ...d, items: fn(d.items) })));
   const renameDrafts = (e: Exercise) =>
-    patchItems((items) => items.map((i) => (i.exerciseId === e.id ? { ...i, name: e.name, fields: i.ownFields ?? e.fields } : i)));
+    patchItems((items) => items.map((i) => (i.exerciseId === e.id
+      ? { ...i, name: e.name, fields: i.ownFields ?? e.fields, equipment: i.ownEquipment ?? e.equipment, equipmentChoices: e.equipmentChoices }
+      : i)));
   const dropDrafts = (id: number) => patchItems((items) => items.filter((i) => i.exerciseId !== id));
 
   const save = async () => {
@@ -220,6 +235,7 @@ export function PlanEditor({ onSaved, onCancel }: { onSaved: () => void; onCance
           items: d.items.map((i) => ({
             exerciseId: i.exerciseId,
             fields: i.ownFields,
+            equipment: i.ownEquipment,
             targetSets: i.kind === 'strength' ? parseNumber(i.sets) : null,
             targetReps: i.kind === 'strength' && i.fields.includes('reps') ? parseNumber(i.reps) : null,
             targetDurationMin: i.fields.includes('duration') ? parseNumber(i.duration) : null,
@@ -386,6 +402,7 @@ export function PlanEditor({ onSaved, onCancel }: { onSaved: () => void; onCance
                     {/* The name has the full width on its line; the targets go on the line under it. */}
                     <View style={styles.itemBody}>
                       <Text testID={`plan-name-${it.name}-${d.weekday}`} numberOfLines={2} style={[styles.itemName, { color: t.text }]}>{it.name}</Text>
+                      {it.equipment && <Text style={[styles.equipment, { color: t.muted }]}>{EQUIPMENT[it.equipment].label}</Text>}
                       <View testID={`plan-targets-${it.name}-${d.weekday}`} style={styles.targetLine}>
                         {targetControls(d, it, idx)}
                       </View>
@@ -427,9 +444,11 @@ export function PlanEditor({ onSaved, onCancel }: { onSaved: () => void; onCance
         visible={pickerFor !== null}
         onClose={() => setPickerFor(null)}
         onPick={(e) => {
-          // Only an exercise without an obvious default asks what to record first.
+          // An exercise without an obvious default asks what to record (and its equipment) first;
+          // any other lift with equipment to pick asks just that.
           if (pickerFor !== null) {
             if (e.asksWhatToRecord) setAdding({ weekday: pickerFor, exercise: e });
+            else if (e.equipmentChoices.length) setChoosing({ weekday: pickerFor, exercise: e });
             else addExercise(pickerFor, e, null);
           }
           setPickerFor(null);
@@ -442,10 +461,21 @@ export function PlanEditor({ onSaved, onCancel }: { onSaved: () => void; onCance
           exerciseName={adding.exercise.name}
           kind={adding.exercise.categoryKind}
           initial={adding.exercise.fields}
+          equipment={{ choices: adding.exercise.equipmentChoices, initial: adding.exercise.equipment }}
           confirmLabel="Add"
           confirmA11yLabel={`Add ${adding.exercise.name} to the plan`}
-          onConfirm={(fields) => addExercise(adding.weekday, adding.exercise, fields)}
+          onConfirm={(fields, equipment) => addExercise(adding.weekday, adding.exercise, fields, equipment)}
           onClose={() => setAdding(null)}
+        />
+      )}
+      {choosing && (
+        <EquipmentSheet
+          exerciseName={choosing.exercise.name}
+          choices={choosing.exercise.equipmentChoices}
+          initial={choosing.exercise.equipment}
+          confirmA11yLabel={`Add ${choosing.exercise.name} to the plan`}
+          onConfirm={(equipment) => addExercise(choosing.weekday, choosing.exercise, null, equipment)}
+          onClose={() => setChoosing(null)}
         />
       )}
       {changing && changingItem && (
@@ -453,9 +483,11 @@ export function PlanEditor({ onSaved, onCancel }: { onSaved: () => void; onCance
           exerciseName={changingItem.name}
           kind={changingItem.kind}
           initial={changingItem.fields}
+          equipment={{ choices: changingItem.equipmentChoices, initial: changingItem.equipment }}
           confirmLabel="Save"
-          onConfirm={(fields) => {
-            patchItem(changing.weekday, changing.idx, { fields, ownFields: fields });
+          onConfirm={(fields, equipment) => {
+            // No equipment goes back to the exercise's default.
+            patchItem(changing.weekday, changing.idx, { fields, ownFields: fields, equipment, ownEquipment: equipment });
             setChanging(null);
           }}
           onClose={() => setChanging(null)}
@@ -515,6 +547,7 @@ const styles = StyleSheet.create({
   thumbInitial: { fontSize: 18, fontWeight: '800' },
   itemBody: { flex: 1, minWidth: 0, gap: 6 },
   itemName: { fontSize: 15, fontWeight: '700', letterSpacing: -0.2 },
+  equipment: { fontSize: 12, fontWeight: '600', marginTop: -4 },
   targetLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   // One target: sets × reps, a time, a distance or a count, with its unit inside.
   chip: { minHeight: 36, minWidth: 0, borderRadius: 10, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center' },

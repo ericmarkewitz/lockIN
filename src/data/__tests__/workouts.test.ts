@@ -228,10 +228,10 @@ describe('history helpers', () => {
     await updateSet(db, w1.exercises[0].sets[0].id, { weight: 130, reps: 10, completed: true });
     const w2 = await ensureWorkout(db, '2026-10-19');
     await updateSet(db, w2.exercises[0].sets[0].id, { weight: 120, reps: 10, completed: true });
-    const last = await getLastPerformance(db, bench, MON);
+    const last = await getLastPerformance(db, bench, 'barbell', MON);
     expect(last).toMatchObject({ date: '2026-10-26' });
     expect(last!.sets[0]).toMatchObject({ weight: 130, reps: 10 });
-    expect(await getLastPerformance(db, bench, '2026-10-19')).toBeNull();
+    expect(await getLastPerformance(db, bench, 'barbell', '2026-10-19')).toBeNull();
   });
 });
 
@@ -266,7 +266,7 @@ describe('sets with values but no tick', () => {
 
   it('feeds the last performance hint, leaving out blank sets', async () => {
     const { db, exerciseId } = await typedSets(2);
-    const last = await getLastPerformance(db, exerciseId, LATER);
+    const last = await getLastPerformance(db, exerciseId, 'barbell', LATER);
     expect(last?.date).toBe(MON);
     expect(last?.sets.map((s) => [s.setNumber, s.weight, s.reps, s.completed])).toEqual([
       [1, 100, 5, false], [2, 100, 5, false],
@@ -280,7 +280,7 @@ describe('sets with values but no tick', () => {
     await updateSet(db, w.exercises[0].sets[0].id, { durationMin: 30 });
     const [day] = await getRangeSummary(db, wed, wed, LATER);
     expect(day.status).toBe('completed');
-    expect((await getLastPerformance(db, w.exercises[0].exerciseId, LATER))?.date).toBe(wed);
+    expect((await getLastPerformance(db, w.exercises[0].exerciseId, null, LATER))?.date).toBe(wed);
   });
 });
 
@@ -319,7 +319,7 @@ describe('isLogged on sets', () => {
     const db = await planned();
     const w = await ensureWorkout(db, MON);
     await updateSet(db, w.exercises[0].sets[0].id, { weight: 135 });
-    const last = await getLastPerformance(db, w.exercises[0].exerciseId, '2026-11-09');
+    const last = await getLastPerformance(db, w.exercises[0].exerciseId, w.exercises[0].equipment, '2026-11-09');
     expect(last!.sets.map((s) => s.isLogged)).toEqual([true]);
   });
 });

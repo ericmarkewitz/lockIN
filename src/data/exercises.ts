@@ -1,4 +1,5 @@
 import type { Db } from '@/db/types';
+import { checkEquipment, equipmentChoices, resolveEquipment, type EquipmentId } from './equipment';
 import { normalizeFields, resolveFields, serializeFields, type FieldId } from './fields';
 import { LOGGED_SET } from './logged';
 import { isPlanComplete, markPlanComplete } from './plan';
@@ -41,8 +42,11 @@ export function groupBySubcategory(category: Category): ExerciseGroup[] {
 type Row = {
   id: number; category_id: number; name: string; is_custom: number; subcategory: string | null;
   fields: string | null; builtin_fields: string | null; builtin_asks: number;
+  equipment: string | null; builtin_equipment: string | null;
   category_name: string; category_kind: CategoryKind;
 };
+
+const equipmentSource = (r: Row) => ({ kind: r.category_kind, isCustom: !!r.is_custom, builtin: r.builtin_equipment });
 
 const toExercise = (r: Row, alsoIn: string[]): Exercise => ({
   id: r.id,
@@ -55,6 +59,8 @@ const toExercise = (r: Row, alsoIn: string[]): Exercise => ({
   alsoIn,
   fields: resolveFields(r.category_kind, r.fields, r.builtin_fields),
   asksWhatToRecord: r.fields === null && (!!r.is_custom || !!r.builtin_asks),
+  equipment: resolveEquipment(equipmentSource(r), r.equipment),
+  equipmentChoices: equipmentChoices(equipmentSource(r)),
 });
 
 /** Each exercise's extra subcategories, in display order. */
@@ -73,7 +79,7 @@ async function loadAlsoIn(db: Db, exerciseId?: number): Promise<Map<number, stri
   return map;
 }
 
-const SELECT = `SELECT e.id, e.category_id, e.name, e.is_custom, e.subcategory, e.fields, e.builtin_fields, e.builtin_asks, c.name AS category_name, c.kind AS category_kind
+const SELECT = `SELECT e.id, e.category_id, e.name, e.is_custom, e.subcategory, e.fields, e.builtin_fields, e.builtin_asks, e.equipment, e.builtin_equipment, c.name AS category_name, c.kind AS category_kind
   FROM exercises e JOIN categories c ON c.id = e.category_id`;
 
 export async function findExercise(db: Db, id: number): Promise<Exercise | null> {
@@ -185,6 +191,19 @@ export async function setDefaultFields(db: Db, id: number, fields: readonly Fiel
     );
     await db.runAsync('UPDATE exercises SET fields = ? WHERE id = ?', [stored, id]);
   });
+  return (await findExercise(db, id))!;
+}
+
+/**
+ * Sets the equipment an exercise is done with by default: what new plan items and days start
+ * from. Null goes back to the catalog's default (none for a custom lift). Days already made keep
+ * the equipment they were made with.
+ */
+export async function setDefaultEquipment(db: Db, id: number, equipment: EquipmentId | null): Promise<Exercise> {
+  const r = await db.getFirstAsync<Row>(`${SELECT} WHERE e.id = ?`, [id]);
+  if (!r) throw new Error('Exercise not found');
+  checkEquipment(equipmentSource(r), equipment);
+  await db.runAsync('UPDATE exercises SET equipment = ? WHERE id = ?', [equipment, id]);
   return (await findExercise(db, id))!;
 }
 
